@@ -2,7 +2,7 @@
 <html lang="en-IN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{% block title %}InvoiceDesk{% endblock %} | Glint InvoiceDesk</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css?v={{ app_version }}-7">
+<link rel="stylesheet" href="/static/style.css?v={{ app_version }}-8">
 </head><body>
 {% if user %}
 <header class="top"><div class="in">
@@ -40,6 +40,28 @@
   });
   document.addEventListener("submit", function (e) { if (!e.defaultPrevented) on(); });
   window.addEventListener("pageshow", function () { clearTimeout(t); busy.className = ""; });
+})();
+// In the program window, InvoiceDesk's own links never open Edge: Shift/Ctrl/middle-click (often a key stuck
+// over AnyDesk) and new-window requests open in this window instead. In a normal browser nothing changes.
+(function () {
+  if (!/pywebview|Glint InvoiceDesk/i.test(navigator.userAgent) && !window.pywebview) return;
+  function same(a) { return a && a.origin === location.origin && !a.hasAttribute("download"); }
+  function keep(e) {
+    var a = e.target.closest && e.target.closest("a[href]");
+    if (!same(a)) return;
+    if (e.shiftKey || e.ctrlKey || e.metaKey || e.button === 1 || a.target) {
+      e.preventDefault(); location.href = a.href;
+    }
+  }
+  document.addEventListener("click", keep, true);
+  document.addEventListener("auxclick", keep, true);
+  document.addEventListener("submit", function (e) { if (e.target.target) e.target.removeAttribute("target"); }, true);
+  var open = window.open;
+  window.open = function (u) {
+    var a = document.createElement("a"); a.href = u || location.href;
+    if (same(a)) { location.href = a.href; return window; }
+    return open.apply(window, arguments);
+  };
 })();
 // Every field gets a name screen readers announce, and clicking a label puts the cursor in its box:
 // "<label>Vendor</label><input>" is linked up, a box in a table is named after its column (and row).

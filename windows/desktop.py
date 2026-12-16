@@ -19,6 +19,12 @@ def port():
     return cfg.getint("server", "port", fallback=8080)
 
 
+def _agent():
+    """Marks the program window, so the pages keep InvoiceDesk links inside it instead of handing them to Edge."""
+    return ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/120 Safari/537.36 Edg/120 GlintInvoiceDesk pywebview")
+
+
 def main():
     url = f"http://localhost:{port()}/"
     try:
@@ -28,7 +34,7 @@ def main():
         webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
         sys.executable = str(ROOT / "Glint InvoiceDesk.exe")    # pywebview takes the window icon from this file
         webview.create_window("Glint InvoiceDesk", url, width=1440, height=900, min_size=(1024, 640), text_select=True)
-        webview.start(gui="edgechromium", private_mode=False,
+        webview.start(gui="edgechromium", private_mode=False, user_agent=_agent(),
                       storage_path=str(Path(os.environ.get("LOCALAPPDATA", ROOT)) / "Glint InvoiceDesk" / "window"))
     except Exception:
         (ROOT / "data").mkdir(exist_ok=True)

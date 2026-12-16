@@ -13,7 +13,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import auth, config, db, erp_import, extraction, gst, money, reports, tally, tally_setup, worker, workflow
 
-APP_VERSION = "1.5.2"
+APP_VERSION = "1.5.3"
 
 HERE = Path(__file__).parent
 
@@ -431,12 +431,16 @@ async def erp_upload(request: Request, files: list[UploadFile] = File(...), kind
 
 @app.get("/mapping", response_class=HTMLResponse)
 def mapping(request: Request):
-    require(request)
+    u = require(request)
     tally_err, ledgers, items, ready, ledger_rows = None, {}, {}, None, []
     try:
         ledgers, items = tally.masters(refresh=True)      # one read of Tally per visit; the checks below reuse it
+        auto = tally_setup.auto_map(u["username"])
         ready = tally_setup.readiness()
         ledger_rows, _ = tally_setup.detect_ledgers()
+        for r in ledger_rows:
+            if r["key"] in auto:
+                r["how"] = "set automatically: " + r["how"]
     except Exception as e:
         tally_err = str(e)
     return page(request, "mapping.html", vendors=db.rows("SELECT * FROM vendor_map ORDER BY vendor_name"),
@@ -468,7 +472,7 @@ async def save_ledger_mapping(request: Request):
             bad.append(v)
     if bad:
         return go("/mapping", f"Not in Tally, not saved: {', '.join(bad)}", err=True)
-    config.save_values("tally", vals)
+    config.save_values("tally", dict(vals, mapping_saved_by_hand="yes"))
     db.audit(u["username"], None, "Tally ledger mapping saved", f"{len(vals)} ledgers")
     return go("/mapping", f"Ledger mapping saved ({len(vals)} entries). Invoices will post with these ledgers.")
 

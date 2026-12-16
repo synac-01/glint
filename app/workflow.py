@@ -229,6 +229,11 @@ def _post(iid, username):
         raise ValueError("Only approved invoices can be posted to Tally")
     if inv["status"] != "POSTED":
         try:
+            from . import tally_setup
+            tally_setup.auto_map(username)     # a new company (e.g. Demo) gets its ledgers mapped before the first post
+        except Exception:
+            pass                               # Tally unreachable: the post below reports it
+        try:
             r = tally.post("purchase", inv, lines=lines)
             db.execute("""UPDATE invoices SET status='POSTED', tally_status='Posted', tally_voucher_no=?, tally_master_id=?,
                           tally_response=?, posted_at=?, updated_at=? WHERE id=?""",

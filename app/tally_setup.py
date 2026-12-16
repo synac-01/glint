@@ -41,14 +41,14 @@ def _pick(cands, want_rate, ledgers, prefer=("input", "purchase")):
     if len(rateless) == 1:
         return rateless[0], "only ledger of this kind"
     if rateless:
-        rateless.sort(key=lambda c: (_old_tax(c), not any(p in c.lower() for p in prefer), len(c)))
+        rateless.sort(key=lambda c: (_old_tax(c), not any(p in c.lower() for p in prefer), "gst" not in c.lower(),
+                                     len(c)))
         return rateless[0], "closest match, please check"
     return None, "no ledger for this rate"
 
 
 def _old_tax(name):
     """Ledgers named for the taxes before GST (CST, VAT) are suggested only when nothing else fits."""
-    import re
     return bool(re.search(r"\b(?:cst|vat)\b", name, re.I)) and "gst" not in name.lower()
 
 
@@ -64,10 +64,13 @@ def detect_ledgers():
     ledgers, _ = tally.masters()
     tax = {n: i for n, i in ledgers.items() if "duties" in i["group"].lower() or i["duty"]}
     purchase = [n for n, i in ledgers.items() if "purchase" in i["group"].lower()]
+    # Glint posts every rate to LOCAL / INTERSTATE PURCHASE GST: ledgers named "purchase" beat others in the
+    # Purchase Accounts group such as "Consumables 5%"; returns and imports are never the purchase ledger
+    named = [n for n in purchase if "purchase" in n.lower() and not re.search(r"return|import", n, re.I)]
+    purchase = named or purchase
     inter_words = ("inter", "igst", "outside", "out of state", "central")
     local_p = [n for n in purchase if not any(w in n.lower() for w in inter_words)]
     inter_p = [n for n in purchase if any(w in n.lower() for w in inter_words)] or local_p
-    import re
     # input tax only: not output/payable, reverse charge (RCM) or the electronic credit ledger (ECL)
     not_output = lambda n: not re.search(r"output|payable|\brcm\b|reverse|\becl\b|cash\s*ledger", n, re.I)  # noqa: E731
     cgst = [n for n, i in tax.items() if not_output(n) and _is(n, i, ("cgst", "central gst"), ("central",))]
@@ -105,6 +108,24 @@ def detect_ledgers():
                      "suggested": cands[0] if cands else None, "vtype": True,
                      "how": f"voucher type in Tally under {base.title()}" if cands else "none found"})
     return rows, sorted(ledgers)
+
+
+def auto_map(username="system"):
+    """Saves the suggested ledger / voucher type for every row whose current setting isn't in this Tally company,
+    so nobody has to type the mapping in. Unsure suggestions ("please check") are left for a person.
+    Returns the {key: name} it saved."""
+    rows, _ = detect_ledgers()
+    by_hand = config.get_bool("tally", "mapping_saved_by_hand")
+    # the plain "Purchase" type from a fresh install gives way to the company's GST one (Glint: PURCHASE GST)
+    plain = lambda r: r.get("vtype") and not by_hand and r["current"].lower() in ("purchase", "debit note")  # noqa: E731
+    vals = {r["key"]: r["suggested"] for r in rows
+            if r["suggested"] and r["suggested"] != r["current"] and "please check" not in r["how"]
+            and (not r["current_ok"] or plain(r))}
+    if vals:
+        config.save_values("tally", vals)
+        db.audit(username, None, "Tally mapping set automatically",
+                 "; ".join(f"{k} = {v}" for k, v in sorted(vals.items())))
+    return vals
 
 
 def readiness():

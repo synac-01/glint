@@ -58,7 +58,7 @@ def test_approve_posts_purchase_and_debit_note_and_both_balance(erp):
     dn = db.row("SELECT * FROM debit_notes WHERE invoice_id=?", (iid,))
     assert inv["status"] == "POSTED" and inv["tally_voucher_no"] == inv["invoice_no"]   # numbered with the supplier bill no, as Glint does
     assert dn["status"] == "POSTED" and dn["tally_voucher_no"] == "DN/1"
-    assert [v["type"] for v in mock_tally.VOUCHERS] == ["Purchase", "Debit Note"]
+    assert [v["type"] for v in mock_tally.VOUCHERS] == ["PURCHASE GST", "Debit Note"]   # picked from Tally automatically
 
 
 def test_tally_down_marks_failed_then_retry_posts_once(erp):

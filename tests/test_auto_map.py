@@ -11,6 +11,7 @@ def fake_masters(refresh=False):
             led[f"{r:g}% {h}-Input"] = {"group": "Duties & Taxes", "rate": 0, "duty": ""}
     for r in (5, 12, 18, 28):
         led[f"{r}% IGST-Input"] = {"group": "Duties & Taxes", "rate": 0, "duty": ""}
+    led["Freight XXX"] = {"group": "Indirect Expenses", "rate": 0, "duty": ""}
     led["Freight (GST Charged on Freight)-18%"] = {"group": "Indirect Expenses", "rate": 0, "duty": ""}
     led["Rounding Off"] = {"group": "Indirect Expenses", "rate": 0, "duty": ""}
     return led, {}
@@ -18,12 +19,14 @@ def fake_masters(refresh=False):
 
 def test_auto_map_picks_glint_ledgers(monkeypatch, tmp_path):
     monkeypatch.setattr(tally, "masters", fake_masters)
-    monkeypatch.setattr(tally, "voucher_types", lambda: {"Purchase": "Purchase", "PURCHASE GST": "Purchase"})
+    monkeypatch.setattr(tally, "voucher_types", lambda: {"Purchase": "Purchase", "PURCHASE GST": "Purchase",
+                                                               "Debit Note": "Debit Note", "Ex-Debit Note": "Debit Note"})
     saved = {}
     monkeypatch.setattr(config, "save_values", lambda sec, vals: saved.update(vals))
     monkeypatch.setattr(config, "get", lambda s, k, d="": saved.get(k, d))
     monkeypatch.setattr(config, "get_bool", lambda s, k, d=False: False)
     saved["purchase_voucher_type"] = "Purchase"                       # fresh install default
+    saved["debit_note_voucher_type"] = "Debit Note"
     got = tally_setup.auto_map("test")
     assert got["purchase_ledger_5"] == "LOCAL PURCHASE GST"          # not "Consumables 5%"
     assert got["purchase_ledger_12"] == "LOCAL PURCHASE GST"
@@ -31,4 +34,19 @@ def test_auto_map_picks_glint_ledgers(monkeypatch, tmp_path):
     assert got["cgst_ledger_5"] == "2.5% CGST-Input" and got["igst_ledger_18"] == "18% IGST-Input"
     assert got["purchase_voucher_type"] == "PURCHASE GST"
     assert got["round_off_ledger"] == "Rounding Off"
+    assert got["other_charges_ledger"] == "Freight (GST Charged on Freight)-18%"   # not the "Freight XXX" placeholder
+    assert got.get("debit_note_voucher_type", "Debit Note") == "Debit Note"        # never "Ex-Debit Note"
     assert tally_setup.auto_map("test") == {}                        # already mapped: nothing changes
+
+
+def test_earlier_automatic_pick_is_corrected(monkeypatch):
+    """1.5.3 picked "Freight XXX" by itself; the next visit replaces it, a hand-saved choice is kept."""
+    monkeypatch.setattr(tally, "masters", fake_masters)
+    monkeypatch.setattr(tally, "voucher_types", lambda: {"PURCHASE GST": "Purchase"})
+    saved = {"other_charges_ledger": "Freight XXX", "auto_mapped": "other_charges_ledger"}
+    monkeypatch.setattr(config, "save_values", lambda sec, vals: saved.update(vals))
+    monkeypatch.setattr(config, "get", lambda s, k, d="": saved.get(k, d))
+    monkeypatch.setattr(config, "get_bool", lambda s, k, d=False: saved.get(k) == "yes")
+    assert tally_setup.auto_map("t")["other_charges_ledger"] == "Freight (GST Charged on Freight)-18%"
+    saved.update(other_charges_ledger="Freight XXX", mapping_saved_by_hand="yes")
+    assert "other_charges_ledger" not in tally_setup.auto_map("t")

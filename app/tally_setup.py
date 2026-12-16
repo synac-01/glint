@@ -93,8 +93,11 @@ def detect_ledgers():
                          "current": current, "current_ok": current in ledgers, "suggested": name, "how": how})
     for key, label, words in (("other_charges_ledger", "Freight / charges", ("freight", "carriage", "transport")),
                               ("round_off_ledger", "Round off", ("round",))):
-        cands = [n for n in ledgers if any(w in n.lower() for w in words)]
-        name = sorted(cands, key=len)[0] if cands else None
+        cands = [n for n in ledgers if any(w in n.lower() for w in words)
+                 and not re.search(r"x{3}|outward|payable|output", n, re.I)]   # "Freight XXX" is a placeholder
+        # Glint: "Freight (GST Charged on Freight)-18%" - a GST freight ledger beats a bare one
+        name = sorted(cands, key=lambda n: ("gst" not in n.lower() if key == "other_charges_ledger" else False,
+                                             len(n)))[0] if cands else None
         current = config.get("tally", key)
         rows.append({"key": key, "label": label, "rate": None, "current": current, "current_ok": current in ledgers,
                      "suggested": name, "how": "name contains " + "/".join(words) if name else "none found"})
@@ -105,7 +108,9 @@ def detect_ledgers():
     for key, label, base, default in (("purchase_voucher_type", "Purchase voucher type", "purchase", "Purchase"),
                                       ("debit_note_voucher_type", "Debit note voucher type", "debit note", "Debit Note")):
         cands = [n for n, p in vtypes.items() if p.lower() == base or n.lower() == base]
-        cands.sort(key=lambda n: ("gst" not in n.lower(), n.lower() == base, len(n)))   # "PURCHASE GST" first
+        # "PURCHASE GST" first; then the plain type ("Debit Note"), never export/excise ones like "Ex-Debit Note"
+        cands.sort(key=lambda n: ("gst" not in n.lower(), bool(re.match(r"ex[-\s]|export|excise", n, re.I)),
+                                  n.lower() != base, len(n)))
         current = config.get("tally", key, default)
         rows.append({"key": key, "label": label, "rate": None, "current": current, "current_ok": current in vtypes,
                      "suggested": cands[0] if cands else None, "vtype": True,
@@ -121,11 +126,14 @@ def auto_map(username="system"):
     by_hand = config.get_bool("tally", "mapping_saved_by_hand")
     # the plain "Purchase" type from a fresh install gives way to the company's GST one (Glint: PURCHASE GST)
     plain = lambda r: r.get("vtype") and not by_hand and r["current"].lower() in ("purchase", "debit note")  # noqa: E731
+    auto_keys = set(filter(None, config.get("tally", "auto_mapped", "").split(",")))
+    if not config.get("tally", "auto_mapped", "") and not by_hand:
+        auto_keys = {r["key"] for r in rows}      # 1.5.3 mapped without keeping a list; nobody has saved by hand
     vals = {r["key"]: r["suggested"] for r in rows
             if r["suggested"] and r["suggested"] != r["current"] and "please check" not in r["how"]
-            and (not r["current_ok"] or plain(r))}
+            and (not r["current_ok"] or plain(r) or (r["key"] in auto_keys and not by_hand))}
     if vals:
-        config.save_values("tally", vals)
+        config.save_values("tally", dict(vals, auto_mapped=",".join(sorted(auto_keys | set(vals)))))
         db.audit(username, None, "Tally mapping set automatically",
                  "; ".join(f"{k} = {v}" for k, v in sorted(vals.items())))
     return vals

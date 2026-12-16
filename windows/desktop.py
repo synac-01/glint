@@ -11,6 +11,8 @@ import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+_VENV_PYW = ROOT / "venv" / "Scripts" / "pythonw.exe"
+PYTHONW = str(_VENV_PYW) if _VENV_PYW.exists() else sys.executable   # the installed app's own Python
 
 
 def port():
@@ -25,8 +27,34 @@ def _agent():
             "Chrome/120 Safari/537.36 Edg/120 GlintInvoiceDesk pywebview")
 
 
+def _already_open():
+    """One program window: opening InvoiceDesk again brings the open window to the front instead of a second copy."""
+    k = ctypes.windll.kernel32
+    k.CreateMutexW(None, False, "Local\\GlintInvoiceDeskWindow")
+    if k.GetLastError() != 183:                 # ERROR_ALREADY_EXISTS
+        return False
+    u = ctypes.windll.user32
+    hwnd = u.FindWindowW(None, "Glint InvoiceDesk")
+    if hwnd:
+        u.ShowWindow(hwnd, 9)                   # SW_RESTORE
+        u.SetForegroundWindow(hwnd)
+    return True
+
+
+def _log(text):
+    (ROOT / "data").mkdir(exist_ok=True)
+    with open(ROOT / "data" / "window.log", "a", encoding="utf-8") as f:
+        f.write(text + "\n")
+
+
 def main():
     url = f"http://localhost:{port()}/"
+    retry = os.environ.get("GLINT_WINDOW_RETRY") == "1"
+    try:
+        if not retry and _already_open():       # the retry is started by us while we still hold the lock
+            return
+    except Exception:
+        pass                                    # not on Windows / no mutex: just open a window
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("GlintCosmetics.InvoiceDesk")  # own taskbar icon
         import webview
@@ -35,11 +63,16 @@ def main():
         sys.executable = str(ROOT / "Glint InvoiceDesk.exe")    # pywebview takes the window icon from this file
         webview.create_window("Glint InvoiceDesk", url, width=1440, height=900, min_size=(1024, 640), text_select=True)
         webview.start(gui="edgechromium", private_mode=False, user_agent=_agent(),
-                      storage_path=str(Path(os.environ.get("LOCALAPPDATA", ROOT)) / "Glint InvoiceDesk" / "window"))
+                      storage_path=str(Path(os.environ.get("LOCALAPPDATA", ROOT)) / "Glint InvoiceDesk"
+                                       / ("window2" if retry else "window")))
     except Exception:
-        (ROOT / "data").mkdir(exist_ok=True)
-        with open(ROOT / "data" / "window.log", "a", encoding="utf-8") as f:
-            f.write(traceback.format_exc() + "\n")
+        _log(traceback.format_exc())
+        if not retry:                           # e.g. a damaged window profile: try once more with a fresh one
+            _log("Retrying the program window with a fresh profile")
+            subprocess.Popen([PYTHONW, str(Path(__file__).resolve())], env=dict(os.environ, GLINT_WINDOW_RETRY="1"),
+                             creationflags=0x08000000)
+            return
+        _log("Program window could not start twice: opening an Edge app window instead")
         profile = Path(os.environ.get("LOCALAPPDATA", ROOT)) / "Glint InvoiceDesk"
         subprocess.Popen(["cmd", "/c", "start", "", "msedge", f"--app={url}", f"--user-data-dir={profile}",
                           "--no-first-run", "--window-size=1440,900"], creationflags=0x08000000)

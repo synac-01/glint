@@ -86,6 +86,13 @@ The real data showed things the made-up samples did not:
 * **Approval race:** 10 simultaneous approvals of one invoice gave 1 approval and no duplicate in Tally.
 * **Informational notes:** the HSN codes on vendor bills often differ from Glint's POs (for example 39232910 against 39269099). These are shown as notes, not holds.
 
+## Changes in v1.5.2: faster Tally mapping page
+
+* **Read once per visit:** the Tally mapping page reads Glint's ledgers and stock items (about 5,000 and 55,000) once per visit instead of twice. It no longer puts all 55,000 item names into the page.
+* **Item names checked on save:** a stock-item name typed into Item Mapping is checked against Tally, and the closest names are offered if it's wrong.
+* **"Loading…" bar:** shows while a page waits for Tally.
+* **Bug fixed:** saving the ledger mapping while Tally was unreachable crashed the page. It now shows a message.
+
 ## Changes in v1.5.1: matching how Glint posts in Tally
 
 From a real Glint voucher (Munani MP/1176/26-27):

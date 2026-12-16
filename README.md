@@ -30,7 +30,7 @@ The accounts team only opens invoices listed under **Needs your attention**.
 
 ## 2. Install on Windows (once, about 5 minutes)
 
-Run **Glint_InvoiceDesk_Setup_1.5.1.exe** on the PC that runs TallyPrime and click through. The installer:
+Run **Glint_InvoiceDesk_Setup_1.5.2.exe** on the PC that runs TallyPrime and click through. The installer:
 
 * installs Python automatically if the PC doesn't have it (internet is needed for that step only)
 * installs the app's components from the installer itself, with no download needed

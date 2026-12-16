@@ -5,7 +5,6 @@
 {% if tally_err %}<div class="flash bad">Can't read Tally right now: {{ tally_err }}</div>{% endif %}
 <datalist id="ledgers">{% for n in ledger_names %}<option value="{{ n }}">{% endfor %}</datalist>
 <datalist id="vtypes">{% for r in ledger_rows if r.vtype and r.suggested %}<option value="{{ r.suggested }}">{% endfor %}</datalist>
-<datalist id="items">{% for n in item_names %}<option value="{{ n }}">{% endfor %}</datalist>
 
 {% if ready %}
 <div class="panel">
@@ -73,7 +72,7 @@
 <p class="small muted" style="margin-top:0">Items are found by the PO's item code or name. Add one here only if Tally names it differently.</p>
 <form method="post" action="/mapping/item" class="fields">
   <div><label>ERP item code (or description)</label><input name="item_key" required></div>
-  <div><label>Tally stock item</label><input name="tally_stock_item" list="items" required></div>
+  <div><label>Tally stock item</label><input name="tally_stock_item" required placeholder="Exact Tally stock item name, e.g. CAP-83MM-0163"></div>
   <div><label>Tally unit (optional)</label><input name="tally_uom" placeholder="Nos"></div>
   <div style="align-self:end"><button class="primary">Save</button></div></form>
 <table style="margin-top:12px"><tr><th>ERP item</th><th>Tally stock item</th><th>Unit</th><th></th></tr>

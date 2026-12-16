@@ -61,7 +61,7 @@ def rates_in_use():
 
 def detect_ledgers():
     """Returns list of rows: {key, label, rate, current, suggested, how}. key is the config.ini [tally] key."""
-    ledgers, _ = tally.masters(refresh=True)
+    ledgers, _ = tally.masters()
     tax = {n: i for n, i in ledgers.items() if "duties" in i["group"].lower() or i["duty"]}
     purchase = [n for n, i in ledgers.items() if "purchase" in i["group"].lower()]
     inter_words = ("inter", "igst", "outside", "out of state", "central")
@@ -109,7 +109,7 @@ def detect_ledgers():
 
 def readiness():
     """What waiting invoices need from Tally that it doesn't have yet."""
-    ledgers, items = tally.masters(refresh=True)
+    ledgers, items = tally.masters()
     item_mode = config.get("tally", "voucher_mode", "item").lower() == "item"
     ours = config.company_state_code()
     invs = db.rows("""SELECT * FROM invoices WHERE status IN ('PENDING_APPROVAL','APPROVED','POST_FAILED','ON_HOLD')

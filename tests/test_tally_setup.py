@@ -153,3 +153,31 @@ def test_bill_typed_in_by_hand_as_voucher_number_is_not_posted_again(erp):
     inv = workflow.get(iid)[0]
     assert inv["status"] == "POSTED" and inv["tally_status"].startswith("Already in Tally")
     assert sum(v["no"] == "SGP/2026-27/1377" for v in mock_tally.VOUCHERS) == 1
+
+
+def test_mapping_page_reads_tally_once_and_stays_quick_with_a_big_company(erp, monkeypatch):
+    import time
+    from test_web_security import client, make_user
+    big_items = {f"ITEM-{i:05d}-PACK": "Nos" for i in range(54713)}
+    big_ledgers = {f"Supplier {i}": "" for i in range(4900)}
+    mock_tally.ITEMS.update(big_items)
+    mock_tally.LEDGERS.update(big_ledgers)
+    calls = []
+    real = tally._collection
+    monkeypatch.setattr(tally, "_collection", lambda t, *a, **k: calls.append(t) or real(t, *a, **k))
+    make_user("boss", "approver")
+    try:
+        t0 = time.time()
+        page = client("boss").get("/mapping")
+        took = time.time() - t0
+        assert page.status_code == 200 and "Which Tally ledgers" in page.text
+        assert calls.count("StockItem") == 1 and calls.count("Ledger") == 1
+        assert len(page.text) < 1_500_000 and took < 20, (len(page.text), took)
+        r = client("boss").post("/mapping/item", data={"item_key": "X1", "tally_stock_item": "ITEM-00042-PAK"})
+        assert "not a stock item in Tally" in r.text and "ITEM-00042-PACK" in r.text
+    finally:
+        for k in big_items:
+            mock_tally.ITEMS.pop(k, None)
+        for k in big_ledgers:
+            mock_tally.LEDGERS.pop(k, None)
+        tally._cache.update(t=0, items=None, ledgers=None)

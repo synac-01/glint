@@ -2,7 +2,7 @@
 <html lang="en-IN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{% block title %}InvoiceDesk{% endblock %} | Glint InvoiceDesk</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css?v={{ app_version }}-5">
+<link rel="stylesheet" href="/static/style.css?v={{ app_version }}-6">
 </head><body>
 {% if user %}
 <header class="top"><div class="in">
@@ -28,4 +28,18 @@
 </main>
 <footer>{{ company_name }}. InvoiceDesk {{ app_version }}, for use by the accounts department only.</footer>
 {% endblock %}
+<div id="busy" role="status" aria-live="polite">Loading&hellip;</div>
+<script>
+// Pages that read from Tally can take a while: show that something is happening.
+(function () {
+  var t, busy = document.getElementById("busy");
+  function on() { clearTimeout(t); t = setTimeout(function () { busy.className = "on"; }, 400); }
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest("a[href]");
+    if (a && !a.target && a.origin === location.origin && !a.hasAttribute("download") && a.getAttribute("href")[0] !== "#") on();
+  });
+  document.addEventListener("submit", function (e) { if (!e.defaultPrevented) on(); });
+  window.addEventListener("pageshow", function () { clearTimeout(t); busy.className = ""; });
+})();
+</script>
 </body></html>

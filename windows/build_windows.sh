@@ -2,7 +2,7 @@
 # Builds windows/dist/Glint_InvoiceDesk_Setup_<ver>.exe on Linux. Needs: mingw-w64, nsis, pip (for Windows wheels).
 set -euo pipefail
 cd "$(dirname "$0")"
-VER=1.5.1
+VER=1.5.2
 STAGE=$(mktemp -d)
 x86_64-w64-mingw32-windres launcher.rc -O coff -o launcher.res
 x86_64-w64-mingw32-gcc -O2 -s -municode -mwindows -static launcher.c launcher.res -o "Glint InvoiceDesk.exe" -lws2_32 -lshell32

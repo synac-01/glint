@@ -148,3 +148,10 @@ pre{white-space:pre-wrap;font-size:12px;background:#F6F5F8;padding:10px;border-r
 .kv div{min-width:0}.kv dt{font-size:12px;color:var(--muted)}.kv dd{margin:0;font-weight:500;overflow-wrap:anywhere}
 .kv.totals{margin:12px 0 0;padding-top:10px;border-top:1px solid var(--line)}
 .kv .grand dd{font-size:17px;font-weight:600}
+
+/* "Loading..." while a page waits for Tally */
+#busy{position:fixed;top:0;left:0;right:0;z-index:50;display:none;padding:.45rem 1rem;background:var(--gold,#BF932A);
+  color:#1B1B1B;font-weight:600;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+#busy.on{display:block}
+@media (prefers-reduced-motion:no-preference){#busy.on{animation:busyfade 1.2s ease-in-out infinite alternate}}
+@keyframes busyfade{from{opacity:1}to{opacity:.75}}

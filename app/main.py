@@ -13,7 +13,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import auth, config, db, erp_import, extraction, gst, money, reports, tally, tally_setup, worker, workflow
 
-APP_VERSION = "1.5.1"
+APP_VERSION = "1.5.2"
 
 HERE = Path(__file__).parent
 
@@ -434,14 +434,14 @@ def mapping(request: Request):
     require(request)
     tally_err, ledgers, items, ready, ledger_rows = None, {}, {}, None, []
     try:
+        ledgers, items = tally.masters(refresh=True)      # one read of Tally per visit; the checks below reuse it
         ready = tally_setup.readiness()
         ledger_rows, _ = tally_setup.detect_ledgers()
-        ledgers, items = tally.masters()
     except Exception as e:
         tally_err = str(e)
     return page(request, "mapping.html", vendors=db.rows("SELECT * FROM vendor_map ORDER BY vendor_name"),
                 items=db.rows("SELECT * FROM item_map ORDER BY item_key"), tally_err=tally_err, ready=ready,
-                ledger_rows=ledger_rows, ledger_names=sorted(ledgers), item_names=sorted(items),
+                ledger_rows=ledger_rows, ledger_names=sorted(ledgers),
                 tally_company=tally.company(), tally_url=tally.url())
 
 
@@ -455,7 +455,7 @@ async def save_ledger_mapping(request: Request):
     ledgers, _ = tally.masters()
     try:
         vtypes = tally.voucher_types()
-    except TallyError:
+    except tally.TallyError:
         vtypes = {}
     vals, bad = {}, []
     for k, v in form.items():
@@ -503,7 +503,16 @@ def map_vendor(request: Request, vendor_gstin: str = Form(...), vendor_name: str
 @app.post("/mapping/item")
 def map_item(request: Request, item_key: str = Form(...), tally_stock_item: str = Form(...), tally_uom: str = Form("")):
     u = require(request, "approver")
-    db.execute("INSERT OR REPLACE INTO item_map VALUES (?,?,?)", (item_key.strip().upper(), tally_stock_item.strip(), tally_uom.strip()))
+    name = tally_stock_item.strip()
+    try:
+        _, items = tally.masters()
+    except tally.TallyError:
+        items = {}
+    if items and name not in items:   # tens of thousands of items: check the name here instead of listing them all
+        from rapidfuzz import fuzz, process
+        close = [m[0] for m in process.extract(name, list(items), scorer=fuzz.WRatio, limit=5)]
+        return go("/mapping", f"'{name}' is not a stock item in Tally. Closest: {'; '.join(close)}", err=True)
+    db.execute("INSERT OR REPLACE INTO item_map VALUES (?,?,?)", (item_key.strip().upper(), name, tally_uom.strip()))
     db.audit(u["username"], None, "Item mapping", f"{item_key} -> {tally_stock_item}")
     return go("/mapping", "Item mapping saved")
 

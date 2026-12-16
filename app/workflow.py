@@ -231,8 +231,8 @@ def _post(iid, username):
         try:
             from . import tally_setup
             tally_setup.auto_map(username)     # a new company (e.g. Demo) gets its ledgers mapped before the first post
-        except Exception:
-            pass                               # Tally unreachable: the post below reports it
+        except Exception as e:                 # the post below still runs and reports what is missing
+            db.audit(username, iid, "Automatic Tally mapping could not run", str(e)[:500])
         try:
             r = tally.post("purchase", inv, lines=lines)
             db.execute("""UPDATE invoices SET status='POSTED', tally_status='Posted', tally_voucher_no=?, tally_master_id=?,

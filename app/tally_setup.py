@@ -43,6 +43,9 @@ def _pick(cands, want_rate, ledgers, prefer=("input", "purchase")):
     gst_named = [c for c in rateless if "gst" in c.lower() and "purchase" in c.lower() and not _old_tax(c)]
     if len(gst_named) == 1:                 # e.g. LOCAL PURCHASE GST beside "Purchase A/c" or old pre-GST ledgers
         return gst_named[0], "only GST ledger of this kind"
+    local = [c for c in gst_named if re.search(r"\blocal\b|\bintra|within", c, re.I)]
+    if len(local) == 1:                     # LOCAL PURCHASE GST beside a generic "Purchase GST"
+        return local[0], "the local GST purchase ledger"
     if rateless:
         rateless.sort(key=lambda c: (_old_tax(c), not any(p in c.lower() for p in prefer), "gst" not in c.lower(),
                                      len(c)))
@@ -77,7 +80,7 @@ def _learn(ledgers, purchase, cgst, sgst, igst):
                 seen[(k, None, n)] += 1
             elif re.search(r"creditor|debtor", ledgers[n]["group"], re.I):
                 continue                # the supplier itself, e.g. "Shree Transport Pvt Ltd"
-            elif re.search(r"freight|carriage|transport", n, re.I):
+            elif re.search(r"freight|carriage|transport", n, re.I) and _freight_ok(n, ledgers):
                 seen[("other_charges_ledger", None, n)] += 1
             elif re.search(r"round", n, re.I):
                 seen[("round_off_ledger", None, n)] += 1
@@ -96,6 +99,15 @@ def _learn(ledgers, purchase, cgst, sgst, igst):
     best.pop(("purchase_ledger", None), None)
     best.pop(("purchase_ledger_interstate", None), None)
     return best
+
+
+_NOT_FREIGHT = r"x{3}|outward|payable|output|sales?\b|income|\burd\b"
+
+
+def _freight_ok(n, ledgers):
+    """Freight on a purchase goes to an expense or purchase ledger - never sales, income, a supplier or a placeholder."""
+    g = ledgers.get(n, {}).get("group", "")
+    return not re.search(_NOT_FREIGHT, n, re.I) and not re.search(r"income|sales|creditor|debtor|duties", g, re.I)
 
 
 def _old_tax(name):
@@ -123,7 +135,7 @@ def detect_ledgers():
     local_p = [n for n in purchase if not any(w in n.lower() for w in inter_words)]
     inter_p = [n for n in purchase if any(w in n.lower() for w in inter_words)] or local_p
     # input tax only: not output/payable, reverse charge (RCM) or the electronic credit ledger (ECL)
-    not_output = lambda n: not re.search(r"output|payable|paid|\brcm\b|reverse|\becl\b|cash\s*ledger", n, re.I)  # noqa: E731
+    not_output = lambda n: not re.search(r"output|payable|paid|\burd\b|\brcm\b|reverse|\becl\b|cash\s*ledger", n, re.I)  # noqa: E731
     cgst = [n for n, i in tax.items() if not_output(n) and _is(n, i, ("cgst", "central gst"), ("central",))]
     sgst = [n for n, i in tax.items() if not_output(n) and _is(n, i, ("sgst", "utgst", "state gst"), ("state",))]
     igst = [n for n, i in tax.items() if not_output(n) and _is(n, i, ("igst", "integrated"), ("integrated",))]
@@ -140,9 +152,32 @@ def detect_ledgers():
                                         interstate=key == "purchase_ledger_interstate")
             rows.append({"key": f"{key}_{fmt_rate(r)}", "label": f"{label} {fmt_rate(r)}%", "rate": r,
                          "current": current, "current_ok": current in ledgers, "suggested": name, "how": how})
+    # the twin of the sure other-state ledger: INTERSTATE PURCHASE GST -> LOCAL PURCHASE GST
+    unsure = lambda x: not x["suggested"] or "please check" in x["how"] or x["how"] in ("none found", "no ledger for this rate")  # noqa: E731
+    by_low = {n.lower(): n for n in local_p}
+    for x in rows:
+        if x["key"].startswith("purchase_ledger_") and not x["key"].startswith("purchase_ledger_interstate") and unsure(x):
+            other = next((y for y in rows if y["key"] == "purchase_ledger_interstate_" + x["key"].rsplit("_", 1)[1]), None)
+            if other and other["suggested"] and not unsure(other):
+                twin = re.sub(r"inter[\s-]*state|out\s*of\s*state|outside\s*state", "local", other["suggested"], flags=re.I)
+                plain = re.sub(r"\s+", " ", re.sub(r"inter[\s-]*state|out\s*of\s*state|outside\s*state", "", other["suggested"], flags=re.I)).strip()
+                hit = by_low.get(twin.lower()) or by_low.get(plain.lower())
+                if hit:
+                    x["suggested"], x["how"] = hit, f"same-state twin of {other['suggested']}"
+    # Glint books every rate to one purchase ledger: when all the sure rows agree, the unsure rates follow them
+    for key in ("purchase_ledger", "purchase_ledger_interstate"):
+        mine = [x for x in rows if x["key"].rsplit("_", 1)[0] == key]
+        sure = {x["suggested"] for x in mine if x["suggested"] and "please check" not in x["how"]
+                and x["how"] != "none found"}
+        if len(sure) == 1:
+            (only,) = sure
+            for x in mine:
+                if not x["suggested"] or "please check" in x["how"] or x["how"] in ("none found", "no ledger for this rate"):
+                    x["suggested"], x["how"] = only, "the purchase ledger used for the other rates"
     for key, label, words in (("other_charges_ledger", "Freight / charges", ("freight", "carriage", "transport")),
                               ("round_off_ledger", "Round off", ("round",))):
         cands = [n for n in ledgers if any(w in n.lower() for w in words)
+                 and (key != "other_charges_ledger" or _freight_ok(n, ledgers))
                  and not re.search(r"x{3}|outward|payable|output", n, re.I)]   # "Freight XXX" is a placeholder
         # Glint: "Freight (GST Charged on Freight)-18%" - a GST freight ledger beats a bare one
         name = sorted(cands, key=lambda n: ("gst" not in n.lower() if key == "other_charges_ledger" else False,
@@ -150,7 +185,15 @@ def detect_ledgers():
         how = "name contains " + "/".join(words) if name else "none found"
         name, how = learned.get((key, None)) or (name, how)
         current = config.get("tally", key)
-        rows.append({"key": key, "label": label, "rate": None, "current": current, "current_ok": current in ledgers,
+        # a sales / income ledger is never right for purchase freight, even if it was saved before
+        income = re.search(r"sales?\b|income", current, re.I) or \
+            re.search(r"income|sales", ledgers.get(current, {}).get("group", ""), re.I)
+        ok = current in ledgers and not (key == "other_charges_ledger" and income)
+        if key == "other_charges_ledger" and not name:
+            # no freight ledger at all: freight is part of the purchase cost, as accountants book it
+            name = next((x["suggested"] for x in rows if x["key"] == "purchase_ledger_18" and not unsure(x)), None)
+            how = "no freight ledger in Tally: added to the purchase cost" if name else how
+        rows.append({"key": key, "label": label, "rate": None, "current": current, "current_ok": ok,
                      "suggested": name, "how": how})
     try:
         vtypes = tally.voucher_types()

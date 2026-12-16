@@ -92,3 +92,62 @@ def test_mapping_page_shows_it_all_set(glint):
     bad = {k: r["current"] for k, r in rows.items() if not r["current_ok"] and k != "igst_ledger_28"
            and not k.endswith("_40")}
     assert not bad, bad
+
+
+def test_unsure_rate_follows_the_purchase_ledger_of_the_other_rates(glint):
+    """Demo company: a generic "Purchase GST" beside LOCAL PURCHASE GST, and no past bill at 5%.
+    The 5% row must still get LOCAL PURCHASE GST, so a 5% bill posts instead of failing on "Purchase GST @5%"."""
+    mock_tally.LEDGERS["Purchase GST"] = ""
+    mock_tally.HISTORY.clear()
+    mock_tally.HISTORY.append({"type": "PURCHASE GST", "no": "X/9", "party": "z", "ref": "",
+                               "ledgers": ["LOCAL PURCHASE GST", "9% CGST-Input", "9% SGST-Input"]})
+    tally._cache.clear()
+    tally._cache.update(t=0, ledgers=None, items=None)
+    tally_setup.auto_map("t")
+    for r in (5, 12, 18, 28):
+        assert tally.ledger_name("purchase_ledger", r) == "LOCAL PURCHASE GST", r
+
+
+def test_two_generic_purchase_ledgers_and_no_history_still_pick_local(glint):
+    mock_tally.LEDGERS["Purchase GST"] = ""
+    mock_tally.HISTORY.clear()
+    tally._cache.clear()
+    tally._cache.update(t=0, ledgers=None, items=None)
+    tally_setup.auto_map("t")
+    assert tally.ledger_name("purchase_ledger", 5) == "LOCAL PURCHASE GST"
+
+
+def test_several_local_looking_ledgers_resolved_by_the_interstate_twin(glint):
+    """Like the Demo company: other local-looking GST purchase ledgers and no past bills.
+    INTERSTATE PURCHASE GST is certain, so its twin LOCAL PURCHASE GST is used for every rate."""
+    for n in ("Purchase GST", "LOCAL PURCHASE GST EXEMPT", "Local Purchase GST (Old)"):
+        mock_tally.LEDGERS[n] = ""
+    mock_tally.HISTORY.clear()
+    tally._cache.clear()
+    tally._cache.update(t=0, ledgers=None, items=None)
+    rows = {r["key"]: r for r in tally_setup.detect_ledgers()[0]}
+    assert rows["purchase_ledger_12"]["suggested"] == "LOCAL PURCHASE GST"
+    assert "please check" not in rows["purchase_ledger_12"]["how"]
+    tally_setup.auto_map("t")
+    for r in (5, 12, 18, 28):
+        assert tally.ledger_name("purchase_ledger", r) == "LOCAL PURCHASE GST", r
+
+
+def test_demo_company_freight_never_goes_to_a_sales_ledger(glint):
+    """Demo company: only "Freight Sales (GST Included)" (an income ledger) and IGST (URD).
+    An earlier version saved the sales ledger; now it is replaced and URD is never picked."""
+    for n in ("Freight (GST Charged on Freight)-18%", "Freight XXX"):
+        mock_tally.LEDGERS.pop(n, None)
+    mock_tally.LEDGERS["Freight Sales (GST Included)"] = ""
+    mock_tally.GROUPS["Freight Sales (GST Included)"] = "Indirect Incomes"
+    mock_tally.LEDGERS["IGST (URD)"] = ""
+    mock_tally.GROUPS["IGST (URD)"] = "Duties & Taxes"
+    mock_tally.HISTORY.clear()
+    config.save_values("tally", {"other_charges_ledger": "Freight Sales (GST Included)", "auto_mapped": "other_charges_ledger"})
+    tally._cache.clear()
+    tally._cache.update(t=0, ledgers=None, items=None)
+    rows = {r["key"]: r for r in tally_setup.detect_ledgers()[0]}
+    assert rows["igst_ledger_28"]["suggested"] != "IGST (URD)"
+    tally_setup.auto_map("t")
+    assert config.get("tally", "other_charges_ledger") == "LOCAL PURCHASE GST"     # into the purchase cost
+    assert tally.ledger_name("igst_ledger", 28) != "IGST (URD)"

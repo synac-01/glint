@@ -50,6 +50,54 @@ def _pick(cands, want_rate, ledgers, prefer=("input", "purchase")):
     return None, "no ledger for this rate"
 
 
+def _learn(ledgers, purchase, cgst, sgst, igst):
+    """{(key, rate or None): (ledger, how)} from the ledgers in the company's own recent purchase vouchers.
+    Tax ledgers give the rate; IGST in a voucher means a bill from another state."""
+    from collections import Counter
+    hist = tally.purchase_history()
+    if not hist:
+        return {}
+    seen, vt = Counter(), Counter(v["type"] for v in hist if v["type"])
+    for v in hist:
+        led = [n for n in v["ledgers"] if n in ledgers]
+        inter = any(n in igst for n in led)
+        rates = set()
+        for n in led:
+            for key, pool, mult in (("cgst_ledger", cgst, 2), ("sgst_ledger", sgst, 2), ("igst_ledger", igst, 1)):
+                if n in pool:
+                    rt = ledgers[n]["rate"] or next(iter(sorted(_num_in(n))), 0)
+                    if rt:
+                        rates.add(rt * mult)
+                        seen[(key, rt * mult, n)] += 1
+        for n in led:
+            if n in purchase:
+                k = "purchase_ledger_interstate" if inter else "purchase_ledger"
+                for rt in rates:
+                    seen[(k, rt, n)] += 1
+                seen[(k, None, n)] += 1
+            elif re.search(r"creditor|debtor", ledgers[n]["group"], re.I):
+                continue                # the supplier itself, e.g. "Shree Transport Pvt Ltd"
+            elif re.search(r"freight|carriage|transport", n, re.I):
+                seen[("other_charges_ledger", None, n)] += 1
+            elif re.search(r"round", n, re.I):
+                seen[("round_off_ledger", None, n)] += 1
+    best = {}
+    for (key, rt, n), c in seen.most_common():
+        best.setdefault((key, rt), (n, f"used in {c} of this company's purchase entries"))
+    if vt:
+        n, c = vt.most_common(1)[0]
+        best[("vtype", None)] = (n, f"used in {c} of this company's purchase entries")
+    # a purchase ledger Glint uses for every rate it has booked also covers rates not booked yet
+    for k in ("purchase_ledger", "purchase_ledger_interstate"):
+        used = {n for (kk, rt, n) in seen if kk == k and rt}
+        if len(used) == 1 and (k, None) in best:
+            for rt in RATES:
+                best.setdefault((k, rt), (best[(k, None)][0], "the purchase ledger this company uses for every rate"))
+    best.pop(("purchase_ledger", None), None)
+    best.pop(("purchase_ledger_interstate", None), None)
+    return best
+
+
 def _old_tax(name):
     """Ledgers named for the taxes before GST (CST, VAT) are suggested only when nothing else fits."""
     return bool(re.search(r"\b(?:cst|vat)\b", name, re.I)) and "gst" not in name.lower()
@@ -79,6 +127,7 @@ def detect_ledgers():
     cgst = [n for n, i in tax.items() if not_output(n) and _is(n, i, ("cgst", "central gst"), ("central",))]
     sgst = [n for n, i in tax.items() if not_output(n) and _is(n, i, ("sgst", "utgst", "state gst"), ("state",))]
     igst = [n for n, i in tax.items() if not_output(n) and _is(n, i, ("igst", "integrated"), ("integrated",))]
+    learned = _learn(ledgers, set(purchase), set(cgst), set(sgst), set(igst))
     rows = []
     for r in rates_in_use():
         half = r / 2
@@ -86,7 +135,7 @@ def detect_ledgers():
                                         ("purchase_ledger_interstate", "Purchase (other state)", inter_p, r),
                                         ("cgst_ledger", "CGST", cgst, half), ("sgst_ledger", "SGST", sgst, half),
                                         ("igst_ledger", "IGST", igst, r)):
-            name, how = _pick(cands, want, ledgers)
+            name, how = learned.get((key, r)) or _pick(cands, want, ledgers)
             current = tally.ledger_name(key if key != "purchase_ledger_interstate" else "purchase_ledger", r,
                                         interstate=key == "purchase_ledger_interstate")
             rows.append({"key": f"{key}_{fmt_rate(r)}", "label": f"{label} {fmt_rate(r)}%", "rate": r,
@@ -98,9 +147,11 @@ def detect_ledgers():
         # Glint: "Freight (GST Charged on Freight)-18%" - a GST freight ledger beats a bare one
         name = sorted(cands, key=lambda n: ("gst" not in n.lower() if key == "other_charges_ledger" else False,
                                              len(n)))[0] if cands else None
+        how = "name contains " + "/".join(words) if name else "none found"
+        name, how = learned.get((key, None)) or (name, how)
         current = config.get("tally", key)
         rows.append({"key": key, "label": label, "rate": None, "current": current, "current_ok": current in ledgers,
-                     "suggested": name, "how": "name contains " + "/".join(words) if name else "none found"})
+                     "suggested": name, "how": how})
     try:
         vtypes = tally.voucher_types()
     except TallyError:
@@ -112,9 +163,11 @@ def detect_ledgers():
         cands.sort(key=lambda n: ("gst" not in n.lower(), bool(re.match(r"ex[-\s]|export|excise", n, re.I)),
                                   n.lower() != base, len(n)))
         current = config.get("tally", key, default)
+        name, how = (cands[0], f"voucher type in Tally under {base.title()}") if cands else (None, "none found")
+        if key == "purchase_voucher_type" and learned.get(("vtype", None)):
+            name, how = learned[("vtype", None)]
         rows.append({"key": key, "label": label, "rate": None, "current": current, "current_ok": current in vtypes,
-                     "suggested": cands[0] if cands else None, "vtype": True,
-                     "how": f"voucher type in Tally under {base.title()}" if cands else "none found"})
+                     "suggested": name, "vtype": True, "how": how})
     return rows, sorted(ledgers)
 
 

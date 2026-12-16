@@ -110,6 +110,32 @@ def voucher_types():
     return out
 
 
+def purchase_history(days=180):
+    """Ledgers used in the company's own purchase vouchers of the last `days` days:
+    [{"type": voucher type, "ledgers": [names]}]. This is how Glint's accountant books bills, so it decides the mapping."""
+    if "history" in _cache and _cache.get("hc") == company() and time.time() - _cache.get("ht", 0) < 3600:
+        return _cache["history"]        # an hour, or until another company is chosen
+    import datetime as _dt
+    to = _dt.date.today()
+    fr = to - _dt.timedelta(days=days)
+    xml = f"""<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE>
+<ID>AppHist</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+<SVCURRENTCOMPANY>{e(company())}</SVCURRENTCOMPANY><SVFROMDATE>{fr:%Y%m%d}</SVFROMDATE><SVTODATE>{to:%Y%m%d}</SVTODATE>
+</STATICVARIABLES><TDL><TDLMESSAGE><COLLECTION NAME="AppHist" ISMODIFY="No"><TYPE>Voucher</TYPE>
+<FETCH>VoucherTypeName, AllLedgerEntries.LedgerName, AllInventoryEntries.AccountingAllocations.LedgerName</FETCH>
+<FILTER>IsPur</FILTER></COLLECTION><SYSTEM TYPE="Formulae" NAME="IsPur">$$IsPurchase:$VoucherTypeName AND NOT $IsCancelled</SYSTEM>
+</TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"""
+    try:
+        root = ET.fromstring(_send(xml, timeout=120))
+    except (ParseError, TallyError):
+        return []                       # no history: the mapping falls back to ledger names
+    out = [{"type": v.findtext("VOUCHERTYPENAME") or "",
+            "ledgers": sorted({(x.text or "").strip() for x in v.iter("LEDGERNAME") if x.text and x.text.strip()})}
+           for v in root.iter("VOUCHER")]
+    _cache.update(history=out, ht=time.time(), hc=company())
+    return out
+
+
 def companies():
     """Names of the companies currently open in TallyPrime."""
     xml = """<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE>
@@ -151,6 +177,7 @@ def masters(refresh=False):
             if name:
                 items[name] = (S.findtext("BASEUNITS") or "").strip()
         _cache.update(t=time.time(), ledgers=ledgers, items=items)
+
     return _cache["ledgers"], _cache["items"]
 
 

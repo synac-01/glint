@@ -25,6 +25,7 @@ LEDGERS = {
 ITEMS = {"PET Bottle 100ml Clear": "Nos", "Flip-top Cap 24mm White": "Nos", "Printed Mono Carton Face Wash 100ml": "Nos",
          "Rose Fragrance Oil RF-22": "Kg", "Glycerin IP 99.5%": "Kg", "Shea Butter Refined": "Kg"}
 VOUCHERS = []  # dicts
+HISTORY = []   # purchase entries "typed in by Glint" before InvoiceDesk: [{"type", "ledgers"}]
 VTYPES = {"Purchase": "Purchase", "PURCHASE GST": "Purchase", "Debit Note": "Debit Note", "Payment": "Payment"}
 COMPANY = "Glint Cosmetics Pvt Ltd"
 
@@ -81,6 +82,10 @@ class H(BaseHTTPRequestHandler):
                 body = "".join(f'<VOUCHERTYPE NAME="{escape(n)}"><PARENT>{p}</PARENT></VOUCHERTYPE>' for n, p in VTYPES.items())
             elif ctype == "StockItem":
                 body = "".join(f'<STOCKITEM NAME="{escape(n, {chr(34): "&quot;"})}"><BASEUNITS>{u}</BASEUNITS></STOCKITEM>' for n, u in ITEMS.items())
+            elif ctype == "Voucher" and "IsPurchase" in (root.findtext(".//SYSTEM") or ""):
+                body = "".join(f"<VOUCHER><VOUCHERTYPENAME>{escape(v['type'])}</VOUCHERTYPENAME>"
+                               + "".join(f"<LEDGERNAME>{escape(n)}</LEDGERNAME>" for n in v.get("ledgers", []))
+                               + "</VOUCHER>" for v in VOUCHERS + HISTORY if v["type"] in VTYPES and VTYPES[v["type"]] == "Purchase")
             else:
                 f = root.findtext(".//SYSTEM") or ""
                 m = re.search(r"\$MasterID = (\d+)", f)
@@ -131,7 +136,8 @@ class H(BaseHTTPRequestHandler):
         mid = len(VOUCHERS) + 1001
         vtype = v.findtext("VOUCHERTYPENAME")
         no = v.findtext("VOUCHERNUMBER") or f"{'PUR' if vtype == 'Purchase' else 'DN'}/{sum(1 for x in VOUCHERS if x['type'] == vtype) + 1}"
-        VOUCHERS.append({"mid": mid, "no": no, "type": vtype, "party": v.findtext("PARTYLEDGERNAME"), "ref": v.findtext("REFERENCE")})
+        VOUCHERS.append({"mid": mid, "no": no, "type": vtype, "party": v.findtext("PARTYLEDGERNAME"), "ref": v.findtext("REFERENCE"),
+                         "ledgers": [x.text for x in v.iter("LEDGERNAME") if x.text]})
         (OUT / f"{mid}_{no.replace('/', '-')}.xml").write_text(xml.replace("><", ">\n<"), encoding="utf-8")
         print(f"[mock tally] created {vtype} {no} for {v.findtext('PARTYLEDGERNAME')} ref {v.findtext('REFERENCE')}")
         reply(self, f"<RESPONSE><CREATED>1</CREATED><ALTERED>0</ALTERED><DELETED>0</DELETED><LASTVCHID>{mid}</LASTVCHID>"

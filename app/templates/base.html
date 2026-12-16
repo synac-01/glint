@@ -2,7 +2,7 @@
 <html lang="en-IN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{% block title %}InvoiceDesk{% endblock %} | Glint InvoiceDesk</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css?v={{ app_version }}-6">
+<link rel="stylesheet" href="/static/style.css?v={{ app_version }}-7">
 </head><body>
 {% if user %}
 <header class="top"><div class="in">
@@ -40,6 +40,22 @@
   });
   document.addEventListener("submit", function (e) { if (!e.defaultPrevented) on(); });
   window.addEventListener("pageshow", function () { clearTimeout(t); busy.className = ""; });
+})();
+// Every field gets a name screen readers announce, and clicking a label puts the cursor in its box:
+// "<label>Vendor</label><input>" is linked up, a box in a table is named after its column (and row).
+(function () {
+  var n = 0, F = "INPUT,SELECT,TEXTAREA";
+  document.querySelectorAll("label:not([for])").forEach(function (l) {
+    var f = l.nextElementSibling;
+    if (f && F.indexOf(f.tagName) >= 0 && !l.contains(f)) { f.id = f.id || "f" + (++n); l.htmlFor = f.id; }
+  });
+  document.querySelectorAll("td input:not([type=hidden]):not([aria-label]), td select:not([aria-label])").forEach(function (f) {
+    if (f.labels && f.labels.length) return;
+    var td = f.closest("td"), tr = td.parentElement, th = td.closest("table").querySelectorAll("thead th, tr:first-child th")[td.cellIndex];
+    var row = tr.cells[0] && tr.cells[0] !== td ? tr.cells[0].textContent.trim() : "";
+    var name = ((th ? th.textContent.trim() : "") + (row ? " - " + row : "")).trim();
+    if (name) f.setAttribute("aria-label", name);
+  });
 })();
 </script>
 </body></html>

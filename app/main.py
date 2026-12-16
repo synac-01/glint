@@ -1,5 +1,4 @@
 """Web app. Every PC on the network opens http://<server-pc-name>:8080 in a browser."""
-import json
 from contextlib import asynccontextmanager
 import secrets
 from pathlib import Path

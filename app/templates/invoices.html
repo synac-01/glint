@@ -2,9 +2,9 @@
 {% block body %}
 <h1>Invoices</h1>
 <form class="row panel" method="get">
-  <select name="status" style="width:220px"><option value="">All statuses</option>
+  <select name="status" aria-label="Status" style="width:220px"><option value="">All statuses</option>
   {% for k, v in STATUS_LABEL.items() %}<option value="{{ k }}" {{ 'selected' if k == status }}>{{ v }}</option>{% endfor %}</select>
-  <input name="q" value="{{ q }}" placeholder="Vendor, invoice no, PO, GSTIN, voucher no" style="width:340px">
+  <input name="q" type="search" aria-label="Search invoices" value="{{ q }}" placeholder="Vendor, invoice no, PO, GSTIN, voucher no" style="width:340px">
   <button>Filter</button>
   <a class="btn" href="/reports/export.xlsx?status={{ status }}">Export to Excel</a>
 </form>

@@ -28,6 +28,7 @@ VOUCHERS = []  # dicts
 HISTORY = []   # purchase entries "typed in by Glint" before InvoiceDesk: [{"type", "ledgers"}]
 VTYPES = {"Purchase": "Purchase", "PURCHASE GST": "Purchase", "Debit Note": "Debit Note", "Payment": "Payment"}
 COMPANY = "Glint Cosmetics Pvt Ltd"
+GROUPS = {}    # ledger name -> group, where the name alone would put it in the wrong group
 
 
 def ledger_xml(n, g):
@@ -36,6 +37,8 @@ def ledger_xml(n, g):
     low = n.lower()
     if g:
         grp, duty, rate = "Sundry Creditors", "", ""
+    elif n in GROUPS:
+        grp, duty, rate = GROUPS[n], "", ""
     elif "cgst" in low or "sgst" in low or "igst" in low:
         grp = "Duties & Taxes"
         duty = "Central Tax" if "cgst" in low else "State Tax" if "sgst" in low else "Integrated Tax"
@@ -82,7 +85,7 @@ class H(BaseHTTPRequestHandler):
                 body = "".join(f'<VOUCHERTYPE NAME="{escape(n)}"><PARENT>{p}</PARENT></VOUCHERTYPE>' for n, p in VTYPES.items())
             elif ctype == "StockItem":
                 body = "".join(f'<STOCKITEM NAME="{escape(n, {chr(34): "&quot;"})}"><BASEUNITS>{u}</BASEUNITS></STOCKITEM>' for n, u in ITEMS.items())
-            elif ctype == "Voucher" and "IsPurchase" in (root.findtext(".//SYSTEM") or ""):
+            elif ctype == "Voucher" and "IsCancelled" in (root.findtext(".//SYSTEM") or ""):   # history read
                 body = "".join(f"<VOUCHER><VOUCHERTYPENAME>{escape(v['type'])}</VOUCHERTYPENAME>"
                                + "".join(f"<LEDGERNAME>{escape(n)}</LEDGERNAME>" for n in v.get("ledgers", []))
                                + "</VOUCHER>" for v in VOUCHERS + HISTORY if v["type"] in VTYPES and VTYPES[v["type"]] == "Purchase")
@@ -96,8 +99,11 @@ class H(BaseHTTPRequestHandler):
                     t = re.search(r'\$VoucherTypeName = "(.*?)"', f).group(1)
                     p = re.search(r'\$PartyLedgerName = "(.*?)"', f).group(1)
                     r = re.search(r'\$Reference = "(.*?)"', f).group(1)
-                    hits = [v for v in VOUCHERS if (v["type"], v["party"]) == (t, p) and r in (v["ref"], v["no"])]
-                body = "".join(f"<VOUCHER><VOUCHERNUMBER>{v['no']}</VOUCHERNUMBER><MASTERID>{v['mid']}</MASTERID></VOUCHER>" for v in hits)
+                    base = "Purchase" if "IsPurchase" in f else "Debit Note" if "IsDebitNote" in f else None
+                    same = lambda vt: vt == t or (base and VTYPES.get(vt) == base)  # noqa: E731
+                    hits = [v for v in VOUCHERS + HISTORY if same(v["type"]) and v.get("party") == p
+                            and r in (v.get("ref"), v.get("no"))]
+                body = "".join(f"<VOUCHER><VOUCHERNUMBER>{v['no']}</VOUCHERNUMBER><MASTERID>{v.get('mid', 9000)}</MASTERID></VOUCHER>" for v in hits)
             return reply(self, f"<ENVELOPE><COLLECTION>{body}</COLLECTION></ENVELOPE>")
 
         # Import: masters (supplier ledgers) or vouchers

@@ -40,7 +40,7 @@ def _pick(cands, want_rate, ledgers, prefer=("input", "purchase")):
     rateless = [c for c in cands if not ledgers[c]["rate"] and not _num_in(c)]
     if len(rateless) == 1:
         return rateless[0], "only ledger of this kind"
-    gst_named = [c for c in rateless if "gst" in c.lower() and not _old_tax(c)]
+    gst_named = [c for c in rateless if "gst" in c.lower() and "purchase" in c.lower() and not _old_tax(c)]
     if len(gst_named) == 1:                 # e.g. LOCAL PURCHASE GST beside "Purchase A/c" or old pre-GST ledgers
         return gst_named[0], "only GST ledger of this kind"
     if rateless:
@@ -123,7 +123,7 @@ def detect_ledgers():
     local_p = [n for n in purchase if not any(w in n.lower() for w in inter_words)]
     inter_p = [n for n in purchase if any(w in n.lower() for w in inter_words)] or local_p
     # input tax only: not output/payable, reverse charge (RCM) or the electronic credit ledger (ECL)
-    not_output = lambda n: not re.search(r"output|payable|\brcm\b|reverse|\becl\b|cash\s*ledger", n, re.I)  # noqa: E731
+    not_output = lambda n: not re.search(r"output|payable|paid|\brcm\b|reverse|\becl\b|cash\s*ledger", n, re.I)  # noqa: E731
     cgst = [n for n, i in tax.items() if not_output(n) and _is(n, i, ("cgst", "central gst"), ("central",))]
     sgst = [n for n, i in tax.items() if not_output(n) and _is(n, i, ("sgst", "utgst", "state gst"), ("state",))]
     igst = [n for n, i in tax.items() if not_output(n) and _is(n, i, ("igst", "integrated"), ("integrated",))]
@@ -197,35 +197,54 @@ def readiness():
     ledgers, items = tally.masters()
     item_mode = config.get("tally", "voucher_mode", "item").lower() == "item"
     ours = config.company_state_code()
-    invs = db.rows("""SELECT * FROM invoices WHERE status IN ('PENDING_APPROVAL','APPROVED','POST_FAILED','ON_HOLD')
-                      ORDER BY id""")
+    # one query for every waiting line; each supplier, item and ledger is then checked once, not once per line
+    rows = db.rows("""SELECT i.id, i.invoice_no, i.vendor_gstin, i.vendor_name, l.gst_rate, l.is_charge,
+                             l.item_code, l.description, p.item_code AS po_code, p.description AS po_desc
+                      FROM invoices i LEFT JOIN invoice_lines l ON l.invoice_id = i.id
+                      LEFT JOIN po_lines p ON p.id = l.po_line_id
+                      WHERE i.status IN ('PENDING_APPROVAL','APPROVED','POST_FAILED','ON_HOLD') ORDER BY i.id, l.id""")
     vendors, missing_items, missing_ledgers = {}, {}, {}
-    for inv in invs:
-        try:
-            tally.vendor_ledger(inv["vendor_gstin"], inv["vendor_name"])
-        except TallyError:
-            v = vendors.setdefault((inv["vendor_gstin"] or "").upper(), {
-                "gstin": (inv["vendor_gstin"] or "").upper(), "name": _vendor_name(inv), "invoices": []})
-            v["invoices"].append(inv["invoice_no"])
-        inter = (inv["vendor_gstin"] or "")[:2] != ours
-        for l in db.rows("SELECT * FROM invoice_lines WHERE invoice_id=?", (inv["id"],)):
-            r = float(l["gst_rate"] or 0)
-            needed = [tally.ledger_name("purchase_ledger", r, inter)] if not l["is_charge"] else \
+    vendor_ok, item_ok, needs, invs = {}, {}, {}, set()
+    for r in rows:
+        invs.add(r["id"])
+        g = (r["vendor_gstin"] or "").upper()
+        if (g, r["vendor_name"]) not in vendor_ok:
+            try:
+                tally.vendor_ledger(r["vendor_gstin"], r["vendor_name"])
+                vendor_ok[(g, r["vendor_name"])] = True
+            except TallyError:
+                vendor_ok[(g, r["vendor_name"])] = False
+        if not vendor_ok[(g, r["vendor_name"])]:
+            v = vendors.setdefault(g, {"gstin": g, "name": _vendor_name(r), "invoices": []})
+            if r["invoice_no"] not in v["invoices"]:
+                v["invoices"].append(r["invoice_no"])
+        if r["gst_rate"] is None and r["is_charge"] is None:
+            continue                    # invoice without lines yet
+        inter = g[:2] != ours
+        rt = float(r["gst_rate"] or 0)
+        k = (rt, inter, bool(r["is_charge"]))
+        if k not in needs:
+            needed = [tally.ledger_name("purchase_ledger", rt, inter)] if not r["is_charge"] else \
                 [config.get("tally", "other_charges_ledger", "Freight Inward")]
-            if r:
-                needed += [tally.ledger_name("igst_ledger", r)] if inter else \
-                    [tally.ledger_name("cgst_ledger", r), tally.ledger_name("sgst_ledger", r)]
-            for n in needed:
-                if n not in ledgers:
-                    missing_ledgers.setdefault(n, set()).add(inv["invoice_no"])
-            if item_mode and not l["is_charge"]:
-                po = db.row("SELECT item_code, description FROM po_lines WHERE id=?", (l["po_line_id"],)) \
-                    if l["po_line_id"] else None
-                code, desc = (po["item_code"], po["description"]) if po else (l["item_code"], l["description"])
+            if rt:
+                needed += [tally.ledger_name("igst_ledger", rt)] if inter else \
+                    [tally.ledger_name("cgst_ledger", rt), tally.ledger_name("sgst_ledger", rt)]
+            needs[k] = needed
+        for n in needs[k]:
+            if n not in ledgers:
+                missing_ledgers.setdefault(n, set()).add(r["invoice_no"])
+        if item_mode and not r["is_charge"]:
+            code, desc = (r["po_code"], r["po_desc"]) if r["po_code"] is not None or r["po_desc"] is not None \
+                else (r["item_code"], r["description"])
+            if (code, desc) not in item_ok:
                 try:
                     tally.stock_item(code, desc)
+                    item_ok[(code, desc)] = True
                 except TallyError:
-                    missing_items.setdefault(code or desc, {"code": code, "description": desc, "invoices": set()})["invoices"].add(inv["invoice_no"])
+                    item_ok[(code, desc)] = False
+            if not item_ok[(code, desc)]:
+                missing_items.setdefault(code or desc, {"code": code, "description": desc,
+                                                        "invoices": set()})["invoices"].add(r["invoice_no"])
     return {"vendors": list(vendors.values()),
             "stock_items": [dict(v, invoices=sorted(v["invoices"])) for v in missing_items.values()],
             "ledgers": [{"name": k, "invoices": sorted(v)} for k, v in sorted(missing_ledgers.items())],

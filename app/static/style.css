@@ -18,7 +18,8 @@
 html{-webkit-text-size-adjust:100%}
 body{margin:0;font:14px/1.5 var(--body);color:var(--ink);background:var(--bg)}
 a{color:var(--info);text-decoration:none}a:hover{text-decoration:underline}
-:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+:focus-visible{outline:2px solid var(--gold-text);outline-offset:2px}   /* 6.9:1 on white; gold alone is 2.8:1 */
+.top :focus-visible{outline-color:var(--gold-light)}
 h1,h2,h3,.num,.r,td.r,th.r{font-family:var(--num);font-variant-numeric:tabular-nums}
 h1{font-size:22px;font-weight:600;letter-spacing:.2px;margin:2px 0 14px}
 h2{font-size:16px;font-weight:600;margin:0 0 12px}
@@ -93,7 +94,7 @@ tbody tr:hover td,table tr:hover td{background:#FBFAFC}
 /* forms */
 input,select,textarea{font:inherit;color:var(--ink);padding:7px 9px;border:1px solid #CFC9D5;border-radius:4px;background:#fff;width:100%}
 input[readonly]{background:#FAF9FB;color:#4A4150}
-input:focus,select:focus,textarea:focus{outline:2px solid var(--gold-light);border-color:var(--gold)}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--gold-text);outline-offset:0;border-color:var(--gold-text)}
 label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}
 .fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px 12px}
 button,.btn{font:inherit;cursor:pointer;border:1px solid #CFC9D5;background:#fff;color:var(--ink);padding:7px 14px;border-radius:4px;display:inline-block;line-height:1.4}

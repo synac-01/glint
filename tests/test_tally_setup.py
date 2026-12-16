@@ -181,3 +181,16 @@ def test_mapping_page_reads_tally_once_and_stays_quick_with_a_big_company(erp, m
         for k in big_ledgers:
             mock_tally.LEDGERS.pop(k, None)
         tally._cache.update(t=0, items=None, ledgers=None)
+
+
+def test_bill_typed_in_under_another_purchase_type_is_not_posted_again(erp):
+    """The app now posts as PURCHASE GST; the accountant's own entry under plain "Purchase" still counts."""
+    mock_tally.HISTORY.append({"type": "Purchase", "no": "SGP/2026-27/1377", "party": "Shree Ganesh Packaging Industries",
+                               "ref": "", "ledgers": []})
+    config.save_values("tally", {"purchase_voucher_type": "PURCHASE GST", "mapping_saved_by_hand": "yes"})
+    iid = add_invoice("Invoice_B_ShreeGanesh_clean.pdf")
+    workflow.approve(iid, "boss")
+    inv = workflow.get(iid)[0]
+    assert inv["status"] == "POSTED" and inv["tally_status"].startswith("Already in Tally"), inv["tally_status"]
+    assert not any(v["no"] == "SGP/2026-27/1377" for v in mock_tally.VOUCHERS)    # nothing new was posted
+    config.save_values("tally", {"purchase_voucher_type": "Purchase", "mapping_saved_by_hand": ""})

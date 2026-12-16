@@ -86,7 +86,7 @@ _cache = {"t": 0, "ledgers": None, "items": None}
 
 
 def _collection(coll_type, fetch, filter_formula=None):
-    filt = (f"<FILTER>Flt</FILTER>" if filter_formula else "")
+    filt = ("<FILTER>Flt</FILTER>" if filter_formula else "")
     sysf = (f'<SYSTEM TYPE="Formulae" NAME="Flt">{e(filter_formula)}</SYSTEM>' if filter_formula else "")
     xml = f"""<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE>
 <ID>AppColl</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
@@ -128,6 +128,7 @@ def purchase_history(days=180):
     try:
         root = ET.fromstring(_send(xml, timeout=120))
     except (ParseError, TallyError):
+        _cache.update(history=[], ht=time.time() - 3000, hc=company())   # retry in 10 minutes, not on every post
         return []                       # no history: the mapping falls back to ledger names
     out = [{"type": v.findtext("VOUCHERTYPENAME") or "",
             "ledgers": sorted({(x.text or "").strip() for x in v.iter("LEDGERNAME") if x.text and x.text.strip()})}
@@ -232,15 +233,18 @@ def check_ledgers(names):
     missing = sorted({n for n in names if n and n not in ledgers})
     if missing:
         raise TallyError("These ledgers do not exist in Tally: " + ", ".join(missing) +
-                         ". Create them in Tally or change the ledger names in config.ini [tally].")
+                         ". Create them in Tally, or pick other ledgers on the Tally mapping page.")
 
 
-def find_voucher(vch_type, party, reference):
+def find_voucher(vch_type, party, reference, base=""):
     """Duplicate guard: is there already a voucher of this type for this party with this supplier invoice no?"""
     if any('"' in str(x) for x in (vch_type, party, reference)):
         return None  # a double quote would break Tally's formula; the app's own duplicate check still applies
     # accountants often type the supplier's bill no as the voucher number instead of the reference
-    f = (f'$VoucherTypeName = "{vch_type}" AND $PartyLedgerName = "{party}" AND '
+    # every voucher type of the same class (Purchase, PURCHASE GST, ...): a bill typed in under another type counts
+    cls = {"Purchase": "$$IsPurchase:$VoucherTypeName", "Debit Note": "$$IsDebitNote:$VoucherTypeName"}
+    t = f'($VoucherTypeName = "{vch_type}" OR {cls[base]})' if base in cls else f'$VoucherTypeName = "{vch_type}"'
+    f = (f'{t} AND $PartyLedgerName = "{party}" AND '
          f'($Reference = "{reference}" OR $VoucherNumber = "{reference}")')
     root = _collection("Voucher", "VoucherNumber, Reference, Date, MasterID, PartyLedgerName", f)
     for v in root.iter("VOUCHER"):
@@ -484,7 +488,7 @@ def post(kind, inv, lines=None, dn=None):
         xml, used, party = build_debit_note(inv, dn)
         vtype, ref = config.get("tally", "debit_note_voucher_type", "Debit Note"), dn["dn_number"]
     check_ledgers(used)
-    existing = find_voucher(vtype, party, ref)
+    existing = find_voucher(vtype, party, ref, "Purchase" if kind == "purchase" else "Debit Note")
     if existing:
         raise AlreadyInTally(f"Already in Tally: {vtype} voucher {existing['voucher_no'] or existing['master_id']} "
                              f"for {party}, reference {ref}. Not posted again.", existing)

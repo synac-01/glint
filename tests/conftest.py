@@ -74,8 +74,11 @@ def clean():
     mock_tally.VOUCHERS.clear()
     auth._fails.clear()
     TALLY.start()
-    from app import tally
+    from app import config, tally
+    config.load()                       # a test that pointed config at its own file must not leak it
+    tally._cache.clear()
     tally._cache.update(t=0, ledgers=None, items=None)
+    mock_tally.HISTORY.clear()
     yield
 
 

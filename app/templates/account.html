@@ -3,8 +3,8 @@
 <div class="panel" style="max-width:420px">
   <h2>Change your password</h2>
   <form method="post" action="/account">
-    <p><label>Current password</label><input name="current" type="password" required></p>
-    <p><label>New password (8+ characters)</label><input name="new" type="password" minlength="8" required></p>
+    <p><label>Current password</label><input name="current" type="password" autocomplete="current-password" required></p>
+    <p><label>New password (8+ characters)</label><input name="new" type="password" autocomplete="new-password" minlength="8" required></p>
     <button class="primary">Change password</button>
   </form>
 </div>

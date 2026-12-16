@@ -1,0 +1,183 @@
+"""Setting InvoiceDesk up against Glint's own TallyPrime company.
+
+* detect_ledgers(): reads the company's ledgers and works out which purchase / CGST / SGST / IGST / freight /
+  round-off ledger to use for each GST rate, from Tally's own GST settings (duty head, rate) and the names.
+* readiness(): before anything is approved, lists every vendor ledger, stock item and ledger that waiting
+  invoices will need and that Tally doesn't have, so posting never fails half way.
+* create_vendor_ledgers(): creates missing supplier ledgers (group, state, GST registration, GSTIN).
+"""
+import re
+import xml.etree.ElementTree as _ET
+
+from defusedxml import ElementTree as ET
+
+from . import config, db, gst, tally
+from .tally import TallyError, e, fmt_rate
+
+RATES = [5.0, 12.0, 18.0, 28.0]
+
+
+def _num_in(name):
+    return {float(x) for x in re.findall(r"(\d+(?:\.\d+)?)\s*%?", name)}
+
+
+def _is(name, info, words, duty_words=()):
+    n = name.lower()
+    return any(w in n for w in words) or any(w in info.get("duty", "").lower() for w in duty_words)
+
+
+def _pick(cands, want_rate, ledgers, prefer=("input", "purchase")):
+    """Best ledger for a rate: Tally's own rate setting first, then a number in the name, else a single rate-less one."""
+    if not cands:
+        return None, "none found"
+    by_cfg = [c for c in cands if ledgers[c]["rate"] and abs(ledgers[c]["rate"] - want_rate) < 0.001]
+    by_name = [c for c in cands if want_rate in _num_in(c) and c not in by_cfg]
+    pool = by_cfg + by_name
+    if pool:
+        pool.sort(key=lambda c: (_old_tax(c), not any(p in c.lower() for p in prefer), c not in by_cfg, len(c)))
+        how = "GST rate set on the ledger" if pool[0] in by_cfg else "rate in the ledger name"
+        return pool[0], how + (" (old CST/VAT name, please check)" if _old_tax(pool[0]) else "")
+    rateless = [c for c in cands if not ledgers[c]["rate"] and not _num_in(c)]
+    if len(rateless) == 1:
+        return rateless[0], "only ledger of this kind"
+    if rateless:
+        rateless.sort(key=lambda c: (_old_tax(c), not any(p in c.lower() for p in prefer), len(c)))
+        return rateless[0], "closest match, please check"
+    return None, "no ledger for this rate"
+
+
+def _old_tax(name):
+    """Ledgers named for the taxes before GST (CST, VAT) are suggested only when nothing else fits."""
+    import re
+    return bool(re.search(r"\b(?:cst|vat)\b", name, re.I)) and "gst" not in name.lower()
+
+
+def rates_in_use():
+    rs = {float(r["gst_rate"]) for r in db.rows(
+        """SELECT DISTINCT l.gst_rate FROM invoice_lines l JOIN invoices i ON i.id=l.invoice_id
+           WHERE i.status NOT IN ('REJECTED','DUPLICATE')""") if r["gst_rate"]}
+    return sorted(rs | set(RATES))
+
+
+def detect_ledgers():
+    """Returns list of rows: {key, label, rate, current, suggested, how}. key is the config.ini [tally] key."""
+    ledgers, _ = tally.masters(refresh=True)
+    tax = {n: i for n, i in ledgers.items() if "duties" in i["group"].lower() or i["duty"]}
+    purchase = [n for n, i in ledgers.items() if "purchase" in i["group"].lower()]
+    inter_words = ("inter", "igst", "outside", "out of state", "central")
+    local_p = [n for n in purchase if not any(w in n.lower() for w in inter_words)]
+    inter_p = [n for n in purchase if any(w in n.lower() for w in inter_words)] or local_p
+    import re
+    # input tax only: not output/payable, reverse charge (RCM) or the electronic credit ledger (ECL)
+    not_output = lambda n: not re.search(r"output|payable|\brcm\b|reverse|\becl\b|cash\s*ledger", n, re.I)  # noqa: E731
+    cgst = [n for n, i in tax.items() if not_output(n) and _is(n, i, ("cgst", "central gst"), ("central",))]
+    sgst = [n for n, i in tax.items() if not_output(n) and _is(n, i, ("sgst", "utgst", "state gst"), ("state",))]
+    igst = [n for n, i in tax.items() if not_output(n) and _is(n, i, ("igst", "integrated"), ("integrated",))]
+    rows = []
+    for r in rates_in_use():
+        half = r / 2
+        for key, label, cands, want in (("purchase_ledger", "Purchase (same state)", local_p, r),
+                                        ("purchase_ledger_interstate", "Purchase (other state)", inter_p, r),
+                                        ("cgst_ledger", "CGST", cgst, half), ("sgst_ledger", "SGST", sgst, half),
+                                        ("igst_ledger", "IGST", igst, r)):
+            name, how = _pick(cands, want, ledgers)
+            current = tally.ledger_name(key if key != "purchase_ledger_interstate" else "purchase_ledger", r,
+                                        interstate=key == "purchase_ledger_interstate")
+            rows.append({"key": f"{key}_{fmt_rate(r)}", "label": f"{label} {fmt_rate(r)}%", "rate": r,
+                         "current": current, "current_ok": current in ledgers, "suggested": name, "how": how})
+    for key, label, words in (("other_charges_ledger", "Freight / charges", ("freight", "carriage", "transport")),
+                              ("round_off_ledger", "Round off", ("round",))):
+        cands = [n for n in ledgers if any(w in n.lower() for w in words)]
+        name = sorted(cands, key=len)[0] if cands else None
+        current = config.get("tally", key)
+        rows.append({"key": key, "label": label, "rate": None, "current": current, "current_ok": current in ledgers,
+                     "suggested": name, "how": "name contains " + "/".join(words) if name else "none found"})
+    try:
+        vtypes = tally.voucher_types()
+    except TallyError:
+        vtypes = {}
+    for key, label, base, default in (("purchase_voucher_type", "Purchase voucher type", "purchase", "Purchase"),
+                                      ("debit_note_voucher_type", "Debit note voucher type", "debit note", "Debit Note")):
+        cands = [n for n, p in vtypes.items() if p.lower() == base or n.lower() == base]
+        cands.sort(key=lambda n: ("gst" not in n.lower(), n.lower() == base, len(n)))   # "PURCHASE GST" first
+        current = config.get("tally", key, default)
+        rows.append({"key": key, "label": label, "rate": None, "current": current, "current_ok": current in vtypes,
+                     "suggested": cands[0] if cands else None, "vtype": True,
+                     "how": f"voucher type in Tally under {base.title()}" if cands else "none found"})
+    return rows, sorted(ledgers)
+
+
+def readiness():
+    """What waiting invoices need from Tally that it doesn't have yet."""
+    ledgers, items = tally.masters(refresh=True)
+    item_mode = config.get("tally", "voucher_mode", "item").lower() == "item"
+    ours = config.company_state_code()
+    invs = db.rows("""SELECT * FROM invoices WHERE status IN ('PENDING_APPROVAL','APPROVED','POST_FAILED','ON_HOLD')
+                      ORDER BY id""")
+    vendors, missing_items, missing_ledgers = {}, {}, {}
+    for inv in invs:
+        try:
+            tally.vendor_ledger(inv["vendor_gstin"], inv["vendor_name"])
+        except TallyError:
+            v = vendors.setdefault((inv["vendor_gstin"] or "").upper(), {
+                "gstin": (inv["vendor_gstin"] or "").upper(), "name": _vendor_name(inv), "invoices": []})
+            v["invoices"].append(inv["invoice_no"])
+        inter = (inv["vendor_gstin"] or "")[:2] != ours
+        for l in db.rows("SELECT * FROM invoice_lines WHERE invoice_id=?", (inv["id"],)):
+            r = float(l["gst_rate"] or 0)
+            needed = [tally.ledger_name("purchase_ledger", r, inter)] if not l["is_charge"] else \
+                [config.get("tally", "other_charges_ledger", "Freight Inward")]
+            if r:
+                needed += [tally.ledger_name("igst_ledger", r)] if inter else \
+                    [tally.ledger_name("cgst_ledger", r), tally.ledger_name("sgst_ledger", r)]
+            for n in needed:
+                if n not in ledgers:
+                    missing_ledgers.setdefault(n, set()).add(inv["invoice_no"])
+            if item_mode and not l["is_charge"]:
+                po = db.row("SELECT item_code, description FROM po_lines WHERE id=?", (l["po_line_id"],)) \
+                    if l["po_line_id"] else None
+                code, desc = (po["item_code"], po["description"]) if po else (l["item_code"], l["description"])
+                try:
+                    tally.stock_item(code, desc)
+                except TallyError:
+                    missing_items.setdefault(code or desc, {"code": code, "description": desc, "invoices": set()})["invoices"].add(inv["invoice_no"])
+    return {"vendors": list(vendors.values()),
+            "stock_items": [dict(v, invoices=sorted(v["invoices"])) for v in missing_items.values()],
+            "ledgers": [{"name": k, "invoices": sorted(v)} for k, v in sorted(missing_ledgers.items())],
+            "checked": len(invs), "ledger_count": len(ledgers), "item_count": len(items)}
+
+
+def _vendor_name(inv):
+    """Supplier name as Glint's ERP has it on the PO (cleaner than OCR), else as on the invoice."""
+    po = db.row("SELECT vendor_name FROM po_lines WHERE vendor_gstin=? AND vendor_name<>'' LIMIT 1",
+                ((inv["vendor_gstin"] or "").upper(),))
+    return ((po["vendor_name"] if po else "") or inv["vendor_name"] or "").strip()
+
+
+def create_vendor_ledgers(vendors, username):
+    """Creates supplier ledgers in Tally. vendors: [{name, gstin}]. Returns (created_names, errors)."""
+    group = config.get("tally", "vendor_group", "Sundry Creditors")
+    done, errs = [], []
+    for v in vendors:
+        name, g = v["name"].strip(), v["gstin"].strip().upper()
+        if not name or not gst.GSTIN_RE.match(g):
+            errs.append(f"{name or g}: needs a name and a valid GSTIN")
+            continue
+        state = gst.STATES.get(g[:2], "")
+        body = (f'<LEDGER NAME="{e(name)}" ACTION="Create"><NAME>{e(name)}</NAME><PARENT>{e(group)}</PARENT>'
+                f"<ISBILLWISEON>Yes</ISBILLWISEON><COUNTRYNAME>India</COUNTRYNAME><LEDSTATENAME>{e(state)}</LEDSTATENAME>"
+                f"<GSTREGISTRATIONTYPE>Regular</GSTREGISTRATIONTYPE><PARTYGSTIN>{e(g)}</PARTYGSTIN></LEDGER>")
+        txt = tally._send(tally._envelope(body, "All Masters"))
+        try:
+            root = ET.fromstring(txt)
+        except _ET.ParseError:
+            errs.append(f"{name}: unexpected reply from Tally")
+            continue
+        if int(root.findtext(".//CREATED") or 0) >= 1 or int(root.findtext(".//ALTERED") or 0) >= 1:
+            done.append(name)
+            db.execute("INSERT OR REPLACE INTO vendor_map VALUES (?,?,?)", (g, name, name))
+            db.audit(username, None, "Vendor ledger created in Tally", f"{name} ({g}) under {group}")
+        else:
+            errs.append(f"{name}: " + (" ".join(x.text or "" for x in root.iter("LINEERROR")) or txt[:200]))
+    tally._cache.update(t=0, ledgers=None, items=None)
+    return done, errs

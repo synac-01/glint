@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en-IN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}InvoiceDesk{% endblock %} | Glint InvoiceDesk</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css?v={{ app_version }}-5">
+</head><body>
+{% if user %}
+<header class="top"><div class="in">
+  <a class="mark" href="/" aria-label="InvoiceDesk home">{% if has_logo %}<img class="logo-img" src="/static/logo.png" alt="Glint Cosmetics">{% else %}<span class="wm" aria-label="Glint Cosmetics">GLINT<small>Cosmetics</small></span>{% endif %}<span class="app">InvoiceDesk</span></a>
+  {% set p = request.url.path %}
+  <nav aria-label="Main">
+    <a href="/" class="{{ 'on' if p == '/' }}">Dashboard</a>
+    <a href="/invoices" class="{{ 'on' if p.startswith('/invoice') }}">Invoices</a>
+    <a href="/erp" class="{{ 'on' if p.startswith('/erp') or p.startswith('/po') }}">PO &amp; GRN</a>
+    <a href="/reports" class="{{ 'on' if p.startswith('/reports') }}">Reports</a>
+    <a href="/mapping" class="{{ 'on' if p.startswith('/mapping') }}">Tally mapping</a>
+    {% if auth.can(user, 'admin') %}<a href="/settings" class="{{ 'on' if p.startswith('/settings') }}">Settings</a>{% endif %}
+  </nav>
+  <div class="who">{% if env_label %}<span class="env">{{ env_label }}</span>{% endif %}
+    <span>{{ user.full_name or user.username }}</span><a href="/account">Password</a><a href="/logout">Log out</a></div>
+</div></header>
+{% endif %}
+{% block page %}
+<main>
+{% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
+{% if err %}<div class="flash bad" role="alert">{{ err }}</div>{% endif %}
+{% block body %}{% endblock %}
+</main>
+<footer>{{ company_name }}. InvoiceDesk {{ app_version }}, for use by the accounts department only.</footer>
+{% endblock %}
+</body></html>

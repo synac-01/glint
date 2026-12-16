@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block title %}PO {{ po }}{% endblock %}
+{% block body %}
+<h1>PO {{ po }} {% if lines %}· {{ lines[0].vendor_name }} <span class="small muted">{{ lines[0].vendor_gstin }}</span>{% endif %}</h1>
+<div class="panel"><h2>PO lines</h2><table>
+<tr><th>#</th><th>Item code</th><th>Description</th><th>HSN</th><th class="r">Qty</th><th>UOM</th><th class="r">Rate</th><th class="r">GST%</th></tr>
+{% for l in lines %}<tr><td>{{ l.line_no }}</td><td>{{ l.item_code }}</td><td>{{ l.description }}</td><td>{{ l.hsn }}</td><td class="r">{{ l.qty }}</td><td>{{ l.uom }}</td><td class="r">{{ l.rate|inr }}</td><td class="r">{{ l.gst_rate }}</td></tr>
+{% else %}<tr><td colspan="8" class="muted">PO not found in imported ERP data.</td></tr>{% endfor %}</table></div>
+<div class="panel"><h2>GRNs</h2><table>
+<tr><th>GRN</th><th>Date</th><th>Item code</th><th>Description</th><th class="r">Received</th><th class="r">Accepted</th><th class="r">Rejected</th></tr>
+{% for g in grns %}<tr><td>{{ g.grn_number }}</td><td>{{ g.grn_date }}</td><td>{{ g.item_code }}</td><td>{{ g.description }}</td><td class="r">{{ g.received_qty }}</td><td class="r">{{ g.accepted_qty }}</td><td class="r">{{ g.rejected_qty }}</td></tr>
+{% else %}<tr><td colspan="7" class="muted">No GRN recorded yet.</td></tr>{% endfor %}</table></div>
+<div class="panel"><h2>Invoices against this PO</h2><table>
+<tr><th>#</th><th>Status</th><th>Invoice</th><th>Date</th><th class="r">Total</th><th>Tally voucher</th></tr>
+{% for i in invs %}<tr><td><a href="/invoice/{{ i.id }}">{{ i.id }}</a></td><td><span class="badge s-{{ i.status }}">{{ STATUS_LABEL[i.status] }}</span></td><td>{{ i.invoice_no }}</td><td>{{ i.invoice_date }}</td><td class="r">{{ i.total|inr }}</td><td>{{ i.tally_voucher_no or '' }}</td></tr>
+{% else %}<tr><td colspan="6" class="muted">None yet.</td></tr>{% endfor %}</table></div>
+{% endblock %}

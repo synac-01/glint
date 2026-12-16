@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% block title %}Reports{% endblock %}
+{% block body %}
+<h1>Reports</h1>
+<div class="panel"><h2>Download Excel</h2>
+<p class="muted">Each file has sheets for the invoice register, line-wise reconciliation, discrepancies, debit notes and the audit trail.</p>
+<div class="row">
+  <a class="btn primary" href="/reports/export.xlsx">All invoices</a>
+  <a class="btn" href="/reports/export.xlsx?status=ON_HOLD">On hold (discrepancies)</a>
+  <a class="btn" href="/reports/export.xlsx?status=PENDING_APPROVAL">Pending approval</a>
+  <a class="btn" href="/reports/export.xlsx?status=NEEDS_REVIEW">Needs review</a>
+  <a class="btn" href="/reports/export.xlsx?status=REJECTED">Rejected</a>
+  <a class="btn" href="/reports/export.xlsx?status=POSTED">Posted to Tally</a>
+  <a class="btn" href="/reports/export.xlsx?status=POST_FAILED">Posting failed</a>
+</div></div>
+<div class="grid g2">
+<div class="panel scroll"><h2>By vendor</h2><table>
+<tr><th>Vendor</th><th class="r">Invoices</th><th class="r">Value</th><th class="r">Posted</th><th class="r">Held</th></tr>
+{% for v in by_vendor %}<tr><td><a href="/invoices?q={{ v.vendor_name|urlencode }}">{{ v.vendor_name }}</a></td><td class="r">{{ v.n }}</td><td class="r">{{ v.amt|inr }}</td><td class="r">{{ v.posted }}</td><td class="r {{ 'bad' if v.held }}">{{ v.held }}</td></tr>{% endfor %}
+</table></div>
+<div class="panel scroll"><h2>Debit notes</h2><table>
+<tr><th>DN</th><th>Status</th><th>Vendor</th><th>Against</th><th class="r">Total</th><th>Tally</th></tr>
+{% for d in dns %}<tr><td><a href="/invoice/{{ d.invoice_id }}">{{ d.dn_number }}</a></td><td><span class="badge s-{{ d.status }}">{{ d.status }}</span></td><td>{{ d.vendor_name }}</td><td>{{ d.invoice_no }}</td><td class="r">{{ d.total|inr }}</td><td>{{ d.tally_voucher_no or '' }}</td></tr>
+{% else %}<tr><td colspan="6" class="muted">None yet.</td></tr>{% endfor %}
+</table></div></div>
+{% endblock %}

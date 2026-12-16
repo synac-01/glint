@@ -1,0 +1,199 @@
+"""Reads vendor invoices (PDF / scanned image) into structured data.
+
+With an AI key: Claude AI (reads digital and scanned PDFs, photos, handwriting).
+Without one:   offline reading (app.offline_reader): PDF text or built-in OCR, no internet needed.
+"""
+import base64
+from pathlib import Path
+
+from . import config
+
+MEDIA = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg",
+         ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+
+INVOICE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "vendor_name": {"type": "string", "description": "Supplier / seller legal name"},
+        "vendor_gstin": {"type": "string", "description": "Supplier's GSTIN (15 chars). NOT the buyer's / bill-to GSTIN"},
+        "buyer_gstin": {"type": "string", "description": "Buyer / bill-to GSTIN"},
+        "invoice_no": {"type": "string"},
+        "invoice_date": {"type": "string", "description": "YYYY-MM-DD"},
+        "po_number": {"type": "string", "description": "Buyer's Purchase Order number referenced on the invoice, empty if none"},
+        "place_of_supply": {"type": "string"},
+        "taxable_value": {"type": "number", "description": "Total taxable value before GST"},
+        "cgst": {"type": "number"}, "sgst": {"type": "number"}, "igst": {"type": "number"},
+        "other_charges": {"type": "number", "description": "Freight/packing etc. added after tax, 0 if none"},
+        "round_off": {"type": "number", "description": "Rounding adjustment, negative if subtracted"},
+        "total": {"type": "number", "description": "Grand total payable"},
+        "lines": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "item_code": {"type": "string"}, "description": {"type": "string"},
+                    "hsn": {"type": "string"}, "qty": {"type": "number"}, "uom": {"type": "string"},
+                    "rate": {"type": "number", "description": "Unit rate before tax"},
+                    "discount": {"type": "number", "description": "Discount amount on the line, 0 if none"},
+                    "taxable": {"type": "number", "description": "Line taxable amount"},
+                    "gst_rate": {"type": "number", "description": "Total GST % (CGST+SGST or IGST), e.g. 18"},
+                    "is_charge": {"type": "boolean", "description": "true for freight / packing / forwarding / insurance charged with GST, false for goods"},
+                    "packing": {"type": "string", "description": "Packing as printed: pack size and number of packs, e.g. '96 PCS x 177 BOX', '2000 PCS x 7 BAG', '6 PCS per tray'. Empty if not shown."},
+                },
+                "required": ["description", "qty", "rate", "taxable", "gst_rate"],
+            },
+        },
+        "confidence_notes": {"type": "string", "description": "Anything unclear, illegible or guessed. Empty if all clear."},
+    },
+    "required": ["vendor_name", "vendor_gstin", "invoice_no", "invoice_date", "taxable_value", "total", "lines"],
+}
+
+PROMPT = """You are reading an Indian GST purchase invoice received by {company} (GSTIN {gstin}).
+Extract the invoice exactly as printed and call record_invoice.
+Rules:
+- vendor_gstin is the SELLER's GSTIN. {gstin} is the buyer - never return it as vendor_gstin.
+- Dates as YYYY-MM-DD. Numbers as plain numbers, no commas or currency symbols.
+- One entry in lines per item row. gst_rate is the combined rate (CGST 9% + SGST 9% = 18).
+- If tax is shown only in a summary, still give each line its rate.
+- po_number: look for PO No / Order No / Buyer's Order No / SO No, exactly as written (even if only digits like 1381).
+- Many invoices are handwritten on printed bill books: read the handwriting carefully.
+- rate is per single unit. If the rate is quoted per 100 or per 1000 (e.g. "800 per 1000"), divide it (0.80) so qty x rate = taxable.
+- packing: copy the pack size / number of packages for each item if the bill shows it (e.g. "96 x 177 BOX = 16992 PCS"
+  becomes "96 PCS x 177 BOX"); qty stays the total number of units billed.
+- Freight, packing or forwarding that GST is charged on: add it as its own line with is_charge true, qty 1.
+  Charges with no GST on them go in other_charges instead.
+- Do not invent values. Use empty string or 0 when absent, and mention it in confidence_notes."""
+
+
+PO_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "po_number": {"type": "string", "description": "Order No exactly as printed, e.g. PM/26-27/1381"},
+        "po_date": {"type": "string", "description": "YYYY-MM-DD"},
+        "vendor_name": {"type": "string"}, "vendor_gstin": {"type": "string", "description": "Supplier's GSTIN, not the buyer's"},
+        "delivery_terms": {"type": "string", "description": "Terms of delivery / freight terms as printed"},
+        "lines": {"type": "array", "items": {"type": "object", "properties": {
+            "item_code": {"type": "string", "description": "Code on the first line of the item, e.g. FOIL-WAD-105MM-0007"},
+            "description": {"type": "string", "description": "The full item description including colour, size and product name"},
+            "hsn": {"type": "string"}, "qty": {"type": "number"}, "uom": {"type": "string"},
+            "rate": {"type": "number"}, "gst_rate": {"type": "number", "description": "Total GST %, e.g. CGST 9 + SGST 9 = 18"}},
+            "required": ["description", "qty", "rate"]}},
+    },
+    "required": ["po_number", "lines"],
+}
+GRN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "grn_date": {"type": "string", "description": "YYYY-MM-DD"}, "vendor_name": {"type": "string"},
+        "invoice_no": {"type": "string", "description": "Challan / invoice number the goods came with"},
+        "lines": {"type": "array", "items": {"type": "object", "properties": {
+            "grn_number": {"type": "string"}, "po_number": {"type": "string"},
+            "item_code": {"type": "string"}, "description": {"type": "string"},
+            "received_qty": {"type": "number"},
+            "rejected_qty": {"type": "number", "description": "Rejected or short quantity, 0 if the column is blank"}},
+            "required": ["grn_number", "po_number", "received_qty"]}},
+    },
+    "required": ["lines"],
+}
+PO_PROMPT = """This is a purchase order issued by {company} (GSTIN {gstin}). It may be scanned or rotated.
+Extract it and call record_document. One entry in lines per item. Dates as YYYY-MM-DD, numbers without commas."""
+GRN_PROMPT = """This is a goods receipt note (GRN) of {company}. It may be scanned sideways or upside down.
+Extract it and call record_document. One entry in lines per row, each with its own GRN number and PO number
+exactly as printed. A blank rejected/short column means 0. Dates as YYYY-MM-DD."""
+
+
+def _ai_call(path: Path, schema: dict, prompt: str) -> dict:
+    """Sends one document to Claude and returns the structured data (tool call input)."""
+    import anthropic
+
+    key = config.get("ai", "api_key")
+    if not key:
+        raise RuntimeError("No AI api_key in config.ini")
+    data = base64.standard_b64encode(path.read_bytes()).decode()
+    mt = MEDIA.get(path.suffix.lower())
+    if not mt:
+        raise RuntimeError(f"Unsupported file type {path.suffix}")
+    block = ({"type": "document", "source": {"type": "base64", "media_type": mt, "data": data}}
+             if mt == "application/pdf" else
+             {"type": "image", "source": {"type": "base64", "media_type": mt, "data": data}})
+    client = anthropic.Anthropic(api_key=key, timeout=180, max_retries=3)
+    msg = client.messages.create(
+        model=config.get("ai", "model", "claude-sonnet-5-5"),
+        max_tokens=8000,
+        tools=[{"name": "record_document", "description": "Record the extracted document", "input_schema": schema}],
+        tool_choice={"type": "tool", "name": "record_document"},
+        messages=[{"role": "user", "content": [block, {"type": "text", "text": prompt.format(
+            company=config.get("company", "name"), gstin=config.company_gstin())}]}],
+    )
+    for b in msg.content:
+        if b.type == "tool_use":
+            return dict(b.input)
+    raise RuntimeError("AI returned no structured data")
+
+
+def _ai_on():
+    return config.get_bool("ai", "enabled", True) and bool(config.get("ai", "api_key"))
+
+
+def extract_po(path: Path) -> dict:
+    """AI when a key is set, otherwise the offline OCR reader."""
+    if _ai_on():
+        d = _ai_call(path, PO_SCHEMA, PO_PROMPT)
+    else:
+        from .offline_reader import read_po
+        d = read_po(path)
+    d["lines"] = [l for l in d.get("lines") or [] if float(l.get("qty") or 0) > 0]
+    return d
+
+
+def extract_grn(path: Path) -> dict:
+    if _ai_on():
+        d = _ai_call(path, GRN_SCHEMA, GRN_PROMPT)
+    else:
+        from .offline_reader import read_grn
+        d = read_grn(path)
+    d["lines"] = [l for l in d.get("lines") or [] if l.get("received_qty") is not None]
+    return d
+
+
+def _ai_extract(path: Path) -> dict:
+    return _ai_call(path, INVOICE_SCHEMA, PROMPT)
+
+
+def extract(path: Path):
+    """Returns (data, method, notes)."""
+    errors = []
+    if _ai_on():
+        try:
+            d = _ai_extract(path)
+            return _clean(d), "AI", d.get("confidence_notes", "")
+        except Exception as e:
+            errors.append(f"AI reading failed ({e}); used offline reading instead.")
+    from .offline_reader import read_invoice
+    d = read_invoice(path)
+    return _clean(d), "Offline", " ".join(errors + [d["confidence_notes"]])
+
+
+def _clean(d: dict) -> dict:
+    def f(x):
+        try:
+            return round(float(str(x).replace(",", "")), 2) if x not in (None, "") else 0.0
+        except ValueError:
+            return 0.0
+    out = {k: (str(d.get(k) or "").strip()) for k in
+           ("vendor_name", "vendor_gstin", "buyer_gstin", "invoice_no", "invoice_date", "po_number", "place_of_supply")}
+    out["vendor_gstin"] = out["vendor_gstin"].upper().replace(" ", "")
+    for k in ("taxable_value", "cgst", "sgst", "igst", "other_charges", "round_off", "total"):
+        out[k] = f(d.get(k))
+    out["lines"] = []
+    for i, l in enumerate(d.get("lines") or [], 1):
+        out["lines"].append({
+            "line_no": i, "item_code": str(l.get("item_code") or "").strip(),
+            "description": str(l.get("description") or "").strip(), "hsn": str(l.get("hsn") or "").strip(),
+            "qty": f(l.get("qty")), "uom": str(l.get("uom") or "").strip() or "Nos", "rate": f(l.get("rate")),
+            "discount": f(l.get("discount")), "taxable": f(l.get("taxable")), "gst_rate": f(l.get("gst_rate")),
+            "is_charge": bool(l.get("is_charge")),
+            "packing": str(l.get("packing") or "").strip()[:120],
+        })
+    out["confidence_notes"] = str(d.get("confidence_notes") or "")
+    return out

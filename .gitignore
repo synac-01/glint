@@ -1,0 +1,12 @@
+# Glint's data, settings and local builds never go in the repository
+data/
+config.ini
+venv/
+__pycache__/
+.pytest_cache/
+tools/mock_tally_vouchers/
+windows/dist/
+windows/wheels/
+windows/*.res
+windows/Glint InvoiceDesk.exe
+*.db

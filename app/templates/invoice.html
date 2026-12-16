@@ -1,0 +1,170 @@
+{% extends "base.html" %}{% block title %}Invoice #{{ inv.id }}{% endblock %}
+{% block body %}
+<div class="row" style="justify-content:space-between;margin-bottom:10px">
+  <h1 style="margin:0">Invoice {{ inv.id }}: {{ inv.vendor_name or inv.file_name }} <span class="badge s-{{ inv.status }}">{{ STATUS_LABEL[inv.status] }}</span></h1>
+  <div class="row">
+    {% if inv.status not in ['APPROVED','POSTED','REJECTED','POST_FAILED'] %}
+      <form method="post" action="/invoice/{{ inv.id }}/recheck"><button title="Run GST + PO + GRN checks again (e.g. after new ERP data)">Re-check</button></form>
+      <form method="post" action="/invoice/{{ inv.id }}/reextract" onsubmit="return confirm('Read the file again with AI? Your manual edits will be replaced.')"><button>Read the file again</button></form>
+    {% endif %}
+  </div>
+</div>
+
+{% if inv.status == 'RECEIVED' %}<meta http-equiv="refresh" content="5"><div class="flash ok">Reading this invoice… the page refreshes by itself.</div>{% endif %}
+{% if inv.hold_reason %}<div class="flash bad"><b>{{ STATUS_LABEL[inv.status] }}:</b> {{ inv.hold_reason }}</div>{% endif %}
+{% if inv.override_note %}<div class="flash ok">Hold overridden by {{ inv.override_by }}: {{ inv.override_note }}</div>{% endif %}
+{% if inv.status == 'REJECTED' %}<div class="flash bad">Rejected by {{ inv.rejected_by }}: {{ inv.rejected_reason }}</div>{% endif %}
+
+<div class="split">
+<div class="viewer">
+  {% if inv.file_path and inv.file_path.lower().endswith('.pdf') %}<iframe src="/invoice/{{ inv.id }}/file"></iframe>
+  {% else %}<img src="/invoice/{{ inv.id }}/file" alt="invoice">{% endif %}
+</div>
+
+<div>
+<!-- CAPTURED DETAILS: the fields accounts asked for, in one place -->
+{% if inv.status != 'RECEIVED' %}
+<div class="panel captured">
+  <h2>Captured details</h2>
+  <dl class="kv">
+    <div><dt>Supplier</dt><dd>{{ inv.vendor_name or '—' }}</dd></div>
+    <div><dt>GST number</dt><dd class="num">{{ inv.vendor_gstin or '—' }}</dd></div>
+    <div><dt>Invoice no.</dt><dd class="num">{{ inv.invoice_no or '—' }}</dd></div>
+    <div><dt>Invoice date</dt><dd class="num">{{ (inv.invoice_date[8:10] ~ '-' ~ inv.invoice_date[5:7] ~ '-' ~ inv.invoice_date[:4]) if inv.invoice_date and inv.invoice_date|length >= 10 else (inv.invoice_date or '—') }}</dd></div>
+  </dl>
+  <div class="scroll"><table>
+    <thead><tr><th>Item</th><th>Packing</th><th class="r">Quantity</th><th class="r">Value (₹)</th></tr></thead>
+    <tbody>{% for l in lines %}<tr><td>{{ l.description }}</td><td>{{ l.packing or '—' }}</td><td class="r">{{ l.qty|qtyd }} {{ l.uom or '' }}</td><td class="r">{{ l.taxable|inr }}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted">No item lines read yet.</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <dl class="kv totals">
+    <div><dt>Taxable value</dt><dd class="num">₹ {{ inv.taxable_value|inr }}</dd></div>
+    <div><dt>CGST</dt><dd class="num">₹ {{ (inv.cgst or 0)|inr }}</dd></div>
+    <div><dt>SGST</dt><dd class="num">₹ {{ (inv.sgst or 0)|inr }}</dd></div>
+    <div><dt>IGST</dt><dd class="num">₹ {{ (inv.igst or 0)|inr }}</dd></div>
+    <div class="grand"><dt>Invoice total</dt><dd class="num">₹ {{ inv.total|inr }}</dd></div>
+  </dl>
+</div>
+{% endif %}
+<!-- ACTIONS -->
+{% if inv.status in ['PENDING_APPROVAL','ON_HOLD','DUPLICATE','NEEDS_REVIEW','APPROVED','POST_FAILED'] %}
+<div class="panel">
+  <h2>Approval</h2>
+  {% set dn_open = dns|selectattr('status','in',['DRAFT','APPROVED','POST_FAILED'])|list %}
+  {% if inv.status == 'PENDING_APPROVAL' %}
+    {% if auth.can(user,'approver') %}
+    <form method="post" action="/invoice/{{ inv.id }}/approve" class="row">
+      <button class="good">Approve and post to Tally{% if dn_open %} with debit note of ₹ {{ dn_open[0].total|inr }}{% endif %}</button>
+      <span class="small muted">Net payable to vendor ₹ {{ ((inv.total or 0) - ((dn_open[0].total if dn_open else 0) or 0))|inr }}</span>
+    </form>
+    {% else %}<p class="muted">Waiting for an approver.</p>{% endif %}
+  {% elif inv.status in ['APPROVED','POST_FAILED'] and auth.can(user,'approver') %}
+    <form method="post" action="/invoice/{{ inv.id }}/post"><button class="primary">{{ 'Retry posting' if inv.status=='POST_FAILED' else 'Post to Tally now' }}</button></form>
+  {% endif %}
+  {% if inv.status in ['ON_HOLD','DUPLICATE'] and auth.can(user,'approver') %}
+    <details style="margin-top:10px"><summary>Release the hold (vendor or stores have clarified)</summary>
+      <form method="post" action="/invoice/{{ inv.id }}/override" style="margin-top:8px">
+        <label>Note for audit trail (who confirmed what)</label><textarea name="note" required rows="2"></textarea>
+        <button style="margin-top:6px">Release and send for approval</button></form></details>
+  {% endif %}
+  {% if inv.status not in ['APPROVED','POSTED','POST_FAILED'] and auth.can(user,'approver') %}
+    <details style="margin-top:10px"><summary class="bad">Reject invoice</summary>
+      <form method="post" action="/invoice/{{ inv.id }}/reject" style="margin-top:8px">
+        <label>Reason (sent to the register, e.g. "Return to vendor - wrong GST rate")</label><textarea name="reason" required rows="2"></textarea>
+        <button class="danger" style="margin-top:6px">Reject</button></form></details>
+  {% endif %}
+</div>
+{% endif %}
+
+<!-- ISSUES -->
+{% if issues %}
+<div class="panel"><h2>What the checks found</h2>
+{% for x in issues %}<div class="issue {{ x.severity }}"><b>{{ {'hold':'On hold','debit':'Debit note','info':'Note'}[x.severity] }}.</b> {{ x.message }}</div>{% endfor %}
+</div>{% endif %}
+
+<!-- DEBIT NOTES -->
+{% for d in dns %}
+<div class="panel"><h2>Debit note {{ d.dn_number }} <span class="badge s-{{ d.status if d.status not in ['POSTED','POST_FAILED','APPROVED'] else d.status }}">{{ d.status }}</span></h2>
+<table><tr><th>Reason</th><th>Item</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th><th class="r">GST%</th></tr>
+{% for l in d.lines|fromjson %}<tr><td>{{ l.reason }}</td><td>{{ l.description }}</td><td class="r">{{ l.qty|qty }}</td><td class="r">{{ l.rate|inr }}</td><td class="r">{{ l.amount|inr }}</td><td class="r">{{ l.gst_rate|qty }}</td></tr>{% endfor %}
+<tr><td colspan="4" class="r">Taxable</td><td class="r">{{ d.taxable|inr }}</td><td></td></tr>
+<tr><td colspan="4" class="r">CGST / SGST / IGST</td><td class="r">{{ d.cgst|inr }} / {{ d.sgst|inr }} / {{ d.igst|inr }}</td><td></td></tr>
+<tr><td colspan="4" class="r"><b>Debit note total</b></td><td class="r"><b>{{ d.total|inr }}</b></td><td></td></tr></table>
+<p class="small muted">{% if d.approved_by %}Approved by {{ d.approved_by }} {{ d.approved_at }}. {% endif %}
+{% if d.tally_voucher_no %}Tally voucher <b>{{ d.tally_voucher_no }}</b>. {% endif %}
+{% if d.status == 'POST_FAILED' %}<span class="bad">{{ d.tally_status }}</span>{% endif %}
+<a href="/invoice/{{ inv.id }}/debit-note/{{ d.id }}">Print debit note for vendor</a> &nbsp; <a href="/invoice/{{ inv.id }}/tally-xml?dn={{ d.id }}">View Tally XML</a></p>
+</div>{% endfor %}
+
+<!-- TALLY -->
+{% if inv.status in ['APPROVED','POSTED','POST_FAILED'] %}
+<div class="panel"><h2>Tally</h2>
+{% if inv.status == 'POSTED' %}<p class="ok"><b>Posted.</b> Purchase voucher <b>{{ inv.tally_voucher_no }}</b> on {{ inv.posted_at }}.</p>
+{% elif inv.status == 'POST_FAILED' %}<p class="bad"><b>Posting failed:</b> {{ inv.tally_status }}</p>
+{% else %}<p>Approved by {{ inv.approved_by }} — not yet posted.</p>{% endif %}
+<a href="/invoice/{{ inv.id }}/tally-xml">View the Tally XML</a>
+</div>{% endif %}
+
+<!-- FIELDS -->
+<form class="panel" method="post" action="/invoice/{{ inv.id }}/save">
+<div class="row" style="justify-content:space-between"><h2>Invoice details</h2>
+<span class="small muted">Read by {{ inv.extraction_method or '…' }}</span></div>
+{% if inv.extraction_notes %}<div class="issue info small">{{ inv.extraction_notes }}</div>{% endif %}
+{% set ro = '' if editable else 'readonly' %}
+<div class="fields">
+  <div><label>Vendor name</label><input name="vendor_name" value="{{ inv.vendor_name or '' }}" {{ ro }}></div>
+  <div><label>Vendor GSTIN</label><input name="vendor_gstin" value="{{ inv.vendor_gstin or '' }}" maxlength="15" {{ ro }}></div>
+  <div><label>Invoice no</label><input name="invoice_no" value="{{ inv.invoice_no or '' }}" {{ ro }}></div>
+  <div><label>Invoice date</label><input type="date" name="invoice_date" value="{{ inv.invoice_date or '' }}" {{ ro }}></div>
+  <div><label>PO number</label><input name="po_number" value="{{ inv.po_number or '' }}" {{ ro }}>{% if inv.po_number %}<a class="small" href="/po/{{ inv.po_number }}">view PO &amp; GRNs</a>{% endif %}</div>
+  <div><label>Buyer GSTIN</label><input name="buyer_gstin" value="{{ inv.buyer_gstin or '' }}" {{ ro }}></div>
+  <div><label>Place of supply</label><input name="place_of_supply" value="{{ inv.place_of_supply or '' }}" {{ ro }}></div>
+  <div><label>Taxable value</label><input name="taxable_value" value="{{ (inv.taxable_value or 0)|qty }}" {{ ro }}></div>
+  <div><label>CGST</label><input name="cgst" value="{{ (inv.cgst or 0)|qty }}" {{ ro }}></div>
+  <div><label>SGST</label><input name="sgst" value="{{ (inv.sgst or 0)|qty }}" {{ ro }}></div>
+  <div><label>IGST</label><input name="igst" value="{{ (inv.igst or 0)|qty }}" {{ ro }}></div>
+  <div><label>Other charges (freight etc.)</label><input name="other_charges" value="{{ (inv.other_charges or 0)|qty }}" {{ ro }}></div>
+  <div><label>Round off</label><input name="round_off" value="{{ (inv.round_off or 0)|qty }}" {{ ro }}></div>
+  <div><label>Invoice total</label><input name="total" value="{{ (inv.total or 0)|qty }}" {{ ro }}></div>
+</div>
+<h3>Item lines</h3>
+<div class="scroll"><table class="lines" id="lines">
+<tr><th>Item code</th><th style="min-width:200px">Description</th><th>HSN</th><th>Packing</th><th>Qty</th><th>UOM</th><th>Rate</th><th>Disc.</th><th>Taxable</th><th>GST%</th><th>Type</th></tr>
+{% for l in lines + ([{}] if editable else []) %}<tr>
+<td><input name="l_item_code" value="{{ l.item_code or '' }}" {{ ro }}></td><td><input name="l_description" value="{{ l.description or '' }}" {{ ro }}></td>
+<td><input name="l_hsn" value="{{ l.hsn or '' }}" size="8" {{ ro }}></td><td><input name="l_packing" value="{{ l.packing or '' }}" size="12" placeholder="e.g. 96 x 177 BOX" {{ ro }}></td><td><input name="l_qty" value="{{ l.qty|qty }}" size="6" {{ ro }}></td>
+<td><input name="l_uom" value="{{ l.uom or '' }}" size="4" {{ ro }}></td><td><input name="l_rate" value="{{ l.rate|qty }}" size="8" {{ ro }}></td>
+<td><input name="l_discount" value="{{ (l.discount or '')|qty }}" size="6" {{ ro }}></td><td><input name="l_taxable" value="{{ l.taxable|qty }}" size="9" {{ ro }}></td>
+<td><input name="l_gst_rate" value="{{ l.gst_rate|qty }}" size="4" {{ ro }}></td>
+<td><select name="l_is_charge" {{ 'disabled' if ro }} aria-label="Line type"><option value="0">Item</option><option value="1" {{ 'selected' if l.is_charge }}>Freight or charge</option></select></td></tr>{% endfor %}
+</table></div>
+{% if editable %}<div class="row" style="margin-top:10px"><button type="button" onclick="addLine()">+ Add line</button>
+<button class="primary">Save corrections and re-check</button>
+<span class="small muted">To delete a line, clear its description and qty.</span></div>{% endif %}
+</form>
+
+<!-- GST -->
+{% if checks %}<div class="panel"><h2>GST verification</h2><table>
+{% for c in checks %}<tr><td style="width:24px">{{ '✔' if c.ok else '✖' }}</td><td class="{{ 'ok' if c.ok else 'bad' }}">{{ c.check }}</td><td class="small">{{ c.detail }}</td></tr>{% endfor %}
+</table></div>{% endif %}
+
+<!-- RECON -->
+{% if recon %}<div class="panel"><h2>Invoice, PO and goods receipt, line by line</h2><div class="scroll"><table>
+<tr><th>Line</th><th>Invoice item</th><th>PO item</th><th class="r">Inv qty</th><th class="r">PO qty</th><th class="r">Billed earlier</th><th>GRN</th>
+<th class="r">Recd</th><th class="r">Accepted</th><th class="r">Rejected</th><th class="r">Payable qty</th><th class="r">Inv rate</th><th class="r">PO rate</th><th>GST% inv/PO</th><th>Result</th></tr>
+{% for r in recon %}<tr><td>{{ r.line_no }}</td><td>{{ r.description }}</td><td class="small">{{ r.po_desc }}{% if r.match_score and r.match_score < 100 %} <span class="muted">({{ r.match_score }}% match)</span>{% endif %}</td>
+<td class="r">{{ r.inv_qty|qtyd }}</td><td class="r">{{ r.po_qty|qtyd }}</td><td class="r">{{ (r.billed_before or '')|qty }}</td><td class="small">{{ r.grn }}</td>
+<td class="r">{{ r.received|qtyd }}</td><td class="r">{{ r.accepted|qtyd }}</td><td class="r">{{ (r.rejected or '')|qty }}</td>
+<td class="r"><b>{{ r.payable_qty|qtyd }}</b></td><td class="r">{{ r.inv_rate|inr }}</td><td class="r">{{ r.po_rate|inr }}</td><td>{{ r.inv_gst|qty }} / {{ r.po_gst|qty }}</td>
+<td class="res-{{ r.result }}">{{ r.result }}{% for n in r.notes %}<div class="small muted" style="font-weight:400">{{ n }}</div>{% endfor %}</td></tr>{% endfor %}
+</table></div></div>{% endif %}
+
+<!-- AUDIT -->
+<div class="panel"><h2>Audit trail</h2><table>
+{% for a in log %}<tr><td class="small muted" style="white-space:nowrap">{{ a.ts }}</td><td><b>{{ a.username }}</b></td><td>{{ a.action }}</td><td class="small">{{ a.details }}</td></tr>{% endfor %}
+</table></div>
+</div></div>
+<script>
+function addLine(){const t=document.getElementById('lines');const r=t.rows[t.rows.length-1].cloneNode(true);r.querySelectorAll('input').forEach(i=>i.value='');t.tBodies[0].appendChild(r);}
+</script>
+{% endblock %}

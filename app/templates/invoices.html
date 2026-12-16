@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% block title %}Invoices{% endblock %}
+{% block body %}
+<h1>Invoices</h1>
+<form class="row panel" method="get">
+  <select name="status" style="width:220px"><option value="">All statuses</option>
+  {% for k, v in STATUS_LABEL.items() %}<option value="{{ k }}" {{ 'selected' if k == status }}>{{ v }}</option>{% endfor %}</select>
+  <input name="q" value="{{ q }}" placeholder="Vendor, invoice no, PO, GSTIN, voucher no" style="width:340px">
+  <button>Filter</button>
+  <a class="btn" href="/reports/export.xlsx?status={{ status }}">Export to Excel</a>
+</form>
+<div class="panel scroll"><table>
+<tr><th>#</th><th>Status</th><th>Vendor</th><th>GSTIN</th><th>Invoice No</th><th>Date</th><th>PO</th><th class="r">Total</th><th>Tally Voucher</th><th>Received</th></tr>
+{% for i in invoices %}<tr>
+<td><a href="/invoice/{{ i.id }}">{{ i.id }}</a></td><td><span class="badge s-{{ i.status }}">{{ STATUS_LABEL[i.status] }}</span></td>
+<td><a href="/invoice/{{ i.id }}">{{ i.vendor_name or i.file_name }}</a></td><td class="small">{{ i.vendor_gstin or '' }}</td>
+<td>{{ i.invoice_no or '' }}</td><td>{{ i.invoice_date or '' }}</td><td>{{ i.po_number or '' }}</td>
+<td class="r">{{ i.total|inr }}</td><td>{{ i.tally_voucher_no or '' }}</td><td class="small muted">{{ i.created_at }}</td></tr>
+{% else %}<tr><td colspan="10" class="muted">No invoices.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

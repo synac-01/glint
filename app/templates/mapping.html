@@ -1,0 +1,84 @@
+{% extends "base.html" %}{% block title %}Tally mapping{% endblock %}
+{% block body %}
+<h1>Tally mapping</h1>
+<p class="muted" style="margin-top:-6px">Connected to TallyPrime at <span class="num">{{ tally_url }}</span>, company <b>{{ tally_company }}</b>. Change this under Settings.</p>
+{% if tally_err %}<div class="flash bad">Can't read Tally right now: {{ tally_err }}</div>{% endif %}
+<datalist id="ledgers">{% for n in ledger_names %}<option value="{{ n }}">{% endfor %}</datalist>
+<datalist id="vtypes">{% for r in ledger_rows if r.vtype and r.suggested %}<option value="{{ r.suggested }}">{% endfor %}</datalist>
+<datalist id="items">{% for n in item_names %}<option value="{{ n }}">{% endfor %}</datalist>
+
+{% if ready %}
+<div class="panel">
+  <h2>Ready to post?</h2>
+  <p class="small muted" style="margin-top:0">Checked {{ ready.checked }} waiting invoice(s) against {{ ready.ledger_count }} ledgers and {{ ready.item_count }} stock items in Tally.</p>
+  {% if not ready.vendors and not ready.stock_items and not ready.ledgers %}
+    <p class="ok"><b>Everything these invoices need exists in Tally.</b> Approved invoices will post without errors.</p>
+  {% endif %}
+  {% if ready.vendors %}
+  <h3>Suppliers with no ledger in Tally</h3>
+  <form method="post" action="/mapping/create-vendors">
+  <table><thead><tr><th></th><th>Ledger name to create</th><th>GSTIN</th><th>State</th><th>Invoices waiting</th></tr></thead><tbody>
+  {% for v in ready.vendors %}<tr><td><input type="checkbox" name="gstin" value="{{ v.gstin }}" checked aria-label="Create {{ v.name }}" style="width:auto"></td>
+    <td><input name="name_{{ v.gstin }}" value="{{ v.name }}"></td><td class="num">{{ v.gstin }}</td>
+    <td>{{ STATES.get(v.gstin[:2], '') }}</td><td class="small">{{ v.invoices|join(', ') }}</td></tr>{% endfor %}
+  </tbody></table>
+  <div class="row" style="margin-top:10px">{% if auth.can(user,'approver') %}<button class="primary">Create ticked ledgers in Tally</button>{% endif %}
+    <span class="small muted">Created under Sundry Creditors with state and GSTIN. If the supplier already has a ledger under another name, map it below instead.</span></div>
+  </form>
+  {% endif %}
+  {% if ready.ledgers %}
+  <h3>Ledgers the vouchers need but Tally doesn't have</h3>
+  <ul>{% for l in ready.ledgers %}<li><b>{{ l.name }}</b> <span class="small muted">(invoices {{ l.invoices|join(', ') }})</span></li>{% endfor %}</ul>
+  <p class="small muted">Pick the right Tally ledgers in the mapping below, or create these in Tally.</p>
+  {% endif %}
+  {% if ready.stock_items %}
+  <h3>Stock items not found in Tally</h3>
+  <table><thead><tr><th>ERP item code</th><th>Description</th><th>Invoices</th></tr></thead><tbody>
+  {% for i in ready.stock_items %}<tr><td class="num">{{ i.code }}</td><td class="small">{{ i.description[:80] }}</td><td class="small">{{ i.invoices|join(', ') }}</td></tr>{% endfor %}
+  </tbody></table>
+  <p class="small muted">Map each to its Tally stock item below, or switch Settings to post ledger amounts only.</p>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if ledger_rows %}
+<form class="panel" method="post" action="/mapping/ledgers">
+  <h2>Which Tally ledgers to post to</h2>
+  <p class="small muted" style="margin-top:0">Suggested from the GST settings and names of the ledgers in your Tally company. Check them once and save.</p>
+  <div class="scroll"><table>
+  <thead><tr><th>Used for</th><th>In use now</th><th>Tally ledger to use</th><th>Why suggested</th></tr></thead><tbody>
+  {% for r in ledger_rows %}<tr>
+    <td>{{ r.label }}</td>
+    <td class="small {{ 'ok' if r.current_ok else 'bad' }}">{{ r.current }} {{ '✔' if r.current_ok else '(not in Tally)' }}</td>
+    <td><input name="{{ r.key }}" list="{{ 'vtypes' if r.vtype else 'ledgers' }}" value="{{ r.current if r.current_ok else (r.suggested or '') }}" aria-label="{{ r.label }} ledger"></td>
+    <td class="small muted">{{ r.how if r.suggested else 'nothing suitable found' }}{% if r.suggested and r.suggested != r.current %}: <b>{{ r.suggested }}</b>{% endif %}</td>
+  </tr>{% endfor %}</tbody></table></div>
+  {% if auth.can(user,'admin') %}<div class="row" style="margin-top:10px"><button class="primary">Save ledger mapping</button></div>{% endif %}
+</form>
+{% endif %}
+
+<div class="grid g2">
+<div class="panel"><h2>Supplier → Tally ledger</h2>
+<p class="small muted" style="margin-top:0">Suppliers are found by the GSTIN on their Tally ledger. Add one here only if that doesn't work.</p>
+<form method="post" action="/mapping/vendor" class="fields">
+  <div><label>Supplier GSTIN</label><input name="vendor_gstin" maxlength="15" required></div>
+  <div><label>Supplier name (for reference)</label><input name="vendor_name"></div>
+  <div><label>Tally ledger name</label><input name="tally_ledger" list="ledgers" required></div>
+  <div style="align-self:end"><button class="primary">Save</button></div></form>
+<table style="margin-top:12px"><tr><th>GSTIN</th><th>Supplier</th><th>Tally ledger</th><th></th></tr>
+{% for v in vendors %}<tr><td class="num">{{ v.vendor_gstin }}</td><td>{{ v.vendor_name }}</td><td>{{ v.tally_ledger }}</td>
+<td><form method="post" action="/mapping/delete"><input type="hidden" name="kind" value="vendor"><input type="hidden" name="key" value="{{ v.vendor_gstin }}"><button class="danger small">Remove</button></form></td></tr>{% endfor %}
+</table></div>
+<div class="panel"><h2>ERP item → Tally stock item</h2>
+<p class="small muted" style="margin-top:0">Items are found by the PO's item code or name. Add one here only if Tally names it differently.</p>
+<form method="post" action="/mapping/item" class="fields">
+  <div><label>ERP item code (or description)</label><input name="item_key" required></div>
+  <div><label>Tally stock item</label><input name="tally_stock_item" list="items" required></div>
+  <div><label>Tally unit (optional)</label><input name="tally_uom" placeholder="Nos"></div>
+  <div style="align-self:end"><button class="primary">Save</button></div></form>
+<table style="margin-top:12px"><tr><th>ERP item</th><th>Tally stock item</th><th>Unit</th><th></th></tr>
+{% for i in items %}<tr><td>{{ i.item_key }}</td><td>{{ i.tally_stock_item }}</td><td>{{ i.tally_uom }}</td>
+<td><form method="post" action="/mapping/delete"><input type="hidden" name="kind" value="item"><input type="hidden" name="key" value="{{ i.item_key }}"><button class="danger small">Remove</button></form></td></tr>{% endfor %}
+</table></div>
+</div>
+{% endblock %}

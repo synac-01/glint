@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en-IN"><head><meta charset="utf-8">
+<title>Debit Note {{ dn.dn_number }} | {{ company.name }}</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<style>
+  @font-face{font-family:"Poppins";font-weight:400;src:url(/static/fonts/poppins-latin-400-normal.woff2) format("woff2")}
+  @font-face{font-family:"Poppins";font-weight:600;src:url(/static/fonts/poppins-latin-600-normal.woff2) format("woff2")}
+  @font-face{font-family:"Roboto";font-weight:400;src:url(/static/fonts/roboto-latin-400-normal.woff2) format("woff2")}
+  @page{size:A4;margin:14mm}
+  body{font:12.5px/1.45 "Roboto","Segoe UI",-apple-system,Arial,sans-serif;color:#1F1F1F;margin:0;background:#ECEAE5}
+  .sheet{background:#fff;max-width:186mm;margin:18px auto;padding:14mm;box-shadow:0 0 0 1px #E2DDD2}
+  .num,td.r,th.r,h1{font-family:"Poppins","Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+  header{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #BF932A;padding-bottom:10px}
+  .co b{font-size:17px;color:#1B1B1B;font-family:"Poppins","Segoe UI",sans-serif}
+  h1{font-size:20px;margin:0;text-align:right;color:#7D5D12;font-weight:600}
+  .meta{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:14px 0}
+  .box{border:1px solid #E2DDD2;padding:9px 11px}
+  .box .l{font-size:11px;color:#6B6760}
+  table{border-collapse:collapse;width:100%;margin-top:6px}
+  th,td{border:1px solid #E2DDD2;padding:6px 7px;text-align:left;vertical-align:top}
+  th{background:#F7F3EA;font-size:11.5px}
+  td.r,th.r{text-align:right;white-space:nowrap}
+  .tot td{font-weight:600}
+  .words{margin:10px 0;padding:8px 11px;background:#F7F3EA}
+  .sign{display:flex;justify-content:space-between;margin-top:42px}
+  .sign div{width:45%;border-top:1px solid #1F1F1F;padding-top:5px;font-size:11.5px}
+  .note{font-size:11px;color:#6B6760;margin-top:16px}
+  .bar{max-width:186mm;margin:12px auto 0;display:flex;gap:8px;justify-content:flex-end}
+  .bar button,.bar a{font:inherit;padding:7px 14px;border:1px solid #1B1B1B;background:#1B1B1B;color:#fff;border-radius:4px;cursor:pointer;text-decoration:none}
+  .bar a{background:#fff;color:#1B1B1B}
+  .draft{color:#B0283A;font-weight:600}
+  @media print{body{background:#fff}.sheet{box-shadow:none;margin:0;padding:0;max-width:none}.bar{display:none}}
+</style></head><body>
+<div class="bar"><a href="/invoice/{{ inv.id }}">Back to invoice</a><button onclick="window.print()">Print or save as PDF</button></div>
+<div class="sheet">
+<header>
+  <div class="co">{% if has_logo %}<img src="/static/logo.png" alt="" style="height:46px;display:block;margin-bottom:6px">{% endif %}<b>{{ company.name }}</b><br>{{ company.address }}<br>GSTIN {{ company.gstin }}{% if company.phone %}, Phone {{ company.phone }}{% endif %}{% if company.email %}<br>{{ company.email }}{% endif %}</div>
+  <div><h1>Debit Note</h1><div style="text-align:right" class="num">{{ dn.dn_number }}<br>Date {{ dn_date }}</div>
+  {% if dn.status in ['DRAFT'] %}<div class="draft" style="text-align:right">Draft, not yet approved</div>{% endif %}</div>
+</header>
+<div class="meta">
+  <div class="box"><div class="l">Issued to (supplier)</div><b>{{ inv.vendor_name }}</b><br>GSTIN {{ inv.vendor_gstin }}<br>State {{ vendor_state }}</div>
+  <div class="box"><div class="l">Against supplier invoice</div><span class="num">{{ inv.invoice_no }}</span> dated {{ inv_date }}<br>Our PO {{ inv.po_number or '-' }}<br>Invoice value ₹ <span class="num">{{ inv.total|inr }}</span></div>
+</div>
+<p>We have debited your account for the following, as found when the invoice was checked against our purchase order and goods receipt:</p>
+<table>
+<thead><tr><th>Reason</th><th>Item</th><th class="r">Qty</th><th class="r">Rate (₹)</th><th class="r">Taxable (₹)</th><th class="r">GST %</th></tr></thead>
+<tbody>
+{% for l in lines %}<tr><td>{{ l.reason }}</td><td>{{ l.description }}</td><td class="r">{{ l.qty|qty }} {{ l.uom or '' }}</td><td class="r">{{ l.rate|inr }}</td><td class="r">{{ l.amount|inr }}</td><td class="r">{{ l.gst_rate|qty }}</td></tr>{% endfor %}
+<tr><td colspan="4" class="r">Taxable value</td><td class="r">{{ dn.taxable|inr }}</td><td></td></tr>
+{% if dn.igst %}<tr><td colspan="4" class="r">IGST</td><td class="r">{{ dn.igst|inr }}</td><td></td></tr>
+{% else %}<tr><td colspan="4" class="r">CGST</td><td class="r">{{ dn.cgst|inr }}</td><td></td></tr>
+<tr><td colspan="4" class="r">SGST</td><td class="r">{{ dn.sgst|inr }}</td><td></td></tr>{% endif %}
+<tr class="tot"><td colspan="4" class="r">Total debit</td><td class="r">₹ {{ dn.total|inr }}</td><td></td></tr>
+</tbody></table>
+<div class="words"><b>Amount in words:</b> {{ dn.total|words }}</div>
+<p>Please adjust this amount against your invoice, or send a credit note for it.</p>
+<div class="sign"><div>Prepared by {{ dn.approved_by or '' }}</div><div style="text-align:right">For {{ company.name }}<br>Authorised signatory</div></div>
+<p class="note">Generated by Glint InvoiceDesk{% if dn.tally_voucher_no %}. Tally voucher {{ dn.tally_voucher_no }}{% endif %}.</p>
+</div>
+</body></html>

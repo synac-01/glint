@@ -1,0 +1,74 @@
+{% extends "base.html" %}{% block title %}Settings{% endblock %}
+{% block body %}
+<h1>Settings</h1>
+<div class="grid g2">
+<form class="panel" method="post" action="/settings/tally">
+  <h2>Connect to your TallyPrime</h2>
+  <p class="small muted" style="margin-top:0">Approved invoices and debit notes are posted straight into this Tally company.</p>
+  <div class="fields">
+    <div><label for="th">PC running TallyPrime</label><input id="th" name="host" value="{{ tally_cfg.host }}" required>
+      <span class="small muted">localhost if it's this PC, otherwise its name or IP, e.g. 192.168.1.20</span></div>
+    <div><label for="tp">Port</label><input id="tp" name="port" value="{{ tally_cfg.port or 9000 }}" inputmode="numeric" required></div>
+    <div style="grid-column:1/-1"><label for="tc">Company (exactly as in Tally)</label>
+      <input id="tc" name="company" value="{{ tally_cfg.company }}" list="tcos" required>
+      <datalist id="tcos">{% for c in tally_companies %}<option value="{{ c }}">{% endfor %}</datalist>
+      {% if tally_companies %}<span class="small muted">Open in Tally now: {{ tally_companies|join(', ') }}</span>{% endif %}</div>
+    <div><label for="tm">Post invoices as</label><select id="tm" name="voucher_mode">
+      <option value="item" {{ 'selected' if tally_cfg.voucher_mode != 'accounting' }}>Items with quantity and rate</option>
+      <option value="accounting" {{ 'selected' if tally_cfg.voucher_mode == 'accounting' }}>Ledger amounts only</option></select></div>
+    <div><label for="ta">After approval</label><select id="ta" name="auto_post">
+      <option value="yes" {{ 'selected' if tally_cfg.auto_post != 'no' }}>Post to Tally at once</option>
+      <option value="no" {{ 'selected' if tally_cfg.auto_post == 'no' }}>Wait for "Post to Tally" click</option></select></div>
+  </div>
+  <div class="row" style="margin-top:12px"><button class="primary">Save and test connection</button>
+    <button formaction="/settings/test-tally" formnovalidate>Test only</button></div>
+  <details style="margin-top:12px"><summary>First time: turn on Tally's connection</summary>
+    <ol class="small" style="margin:8px 0 0;padding-left:18px">
+      <li>In TallyPrime press <b>F1 (Help)</b> &gt; <b>Settings</b> &gt; <b>Connectivity</b>.</li>
+      <li>Open <b>Client/Server configuration</b>. Set <b>TallyPrime acts as</b> to <b>Both</b>, <b>Enable ODBC</b> to <b>Yes</b>, <b>Port</b> to <b>9000</b>.</li>
+      <li>Restart TallyPrime and open the Glint company. Keep it open while InvoiceDesk posts.</li>
+      <li>If Tally runs on a different PC, allow port 9000 in that PC's Windows Firewall.</li>
+    </ol></details>
+</form>
+<form class="panel" method="post" action="/settings/ai">
+  <h2>AI reading</h2>
+  <p class="small muted" style="margin-top:0">Optional. Without a key, the built-in OCR reads scanned invoices, POs and GRNs on this PC. A key adds handwritten bills.</p>
+  <div class="fields">
+    <div style="grid-column:1/-1"><label for="ak">API key {% if ai_key_set %}(a key is saved; leave blank to keep it){% endif %}</label>
+      <input id="ak" name="api_key" type="password" autocomplete="off" placeholder="{{ 'Saved' if ai_key_set else 'Paste key from console.anthropic.com' }}"></div>
+    <div><label for="ae">AI reading</label><select id="ae" name="enabled">
+      <option value="yes" {{ 'selected' if ai_on }}>On</option><option value="no" {{ 'selected' if not ai_on }}>Off (offline reading only)</option></select></div>
+  </div>
+  <div class="row" style="margin-top:12px"><button class="primary">Save</button>
+    <button formaction="/settings/test-ai" formnovalidate>Test AI connection</button></div>
+</form>
+</div>
+<div class="panel"><h2>Configuration file</h2>
+<div class="row">
+  <form method="post" action="/settings/reload"><button>Reload config.ini</button></form>
+</div>
+<p class="small muted">Settings live in <code>{{ config_path }}</code>. The forms above save there for you. Anything else can be edited with Notepad, then click Reload (changing the web page's own port needs a server restart).</p>
+{% if worker.last_error %}<details open><summary class="bad">Background worker error</summary><pre>{{ worker.last_error }}</pre></details>{% endif %}
+</div>
+<div class="grid g3">
+{% for s, vals in cfg.items() %}<div class="panel"><h2>[{{ s }}]</h2><table>
+{% for k, v in vals.items() %}<tr><td class="small muted">{{ k }}</td><td class="small">{{ '••••••' + v[-4:] if 'key' in k and v else v }}</td></tr>{% endfor %}
+</table></div>{% endfor %}
+</div>
+<div class="panel"><h2>Users</h2>
+<table><tr><th>Username</th><th>Name</th><th>Role</th><th>Active</th><th>Reset password</th><th></th></tr>
+{% for u in users %}<tr>
+<td>{{ u.username }}<form id="u{{ u.id }}" method="post" action="/users/{{ u.id }}"></form></td><td>{{ u.full_name }}</td>
+<td><select name="role" form="u{{ u.id }}">{% for r in ['accounts','approver','admin'] %}<option {{ 'selected' if r==u.role }}>{{ r }}</option>{% endfor %}</select></td>
+<td><select name="active" form="u{{ u.id }}"><option value="1" {{ 'selected' if u.active }}>Yes</option><option value="0" {{ 'selected' if not u.active }}>No</option></select></td>
+<td><input name="password" type="password" placeholder="leave blank to keep" form="u{{ u.id }}"></td><td><button form="u{{ u.id }}">Save</button></td></tr>{% endfor %}
+</table>
+<h3>Add user</h3>
+<form method="post" action="/users" class="fields">
+  <div><label>Username</label><input name="username" required></div>
+  <div><label>Full name</label><input name="full_name"></div>
+  <div><label>Role</label><select name="role"><option value="accounts">accounts – upload & correct</option><option value="approver">approver – approve & post</option><option value="admin">admin – everything</option></select></div>
+  <div><label>Password</label><input name="password" type="password" minlength="8" required></div>
+  <div style="align-self:end"><button class="primary">Add</button></div>
+</form></div>
+{% endblock %}

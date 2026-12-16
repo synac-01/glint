@@ -1,0 +1,108 @@
+; ============================================================
+;  Purchase Invoice Automation - settings
+;  Copy this file to config.ini and fill in your details.
+;  Restart the server after changing anything here.
+; ============================================================
+
+[server]
+; 0.0.0.0 lets every PC on the network open the app.
+host = 0.0.0.0
+port = 8080
+; Any long random text. Keeps logins secure. setup.bat fills this in.
+secret_key = CHANGE-ME
+; Optional label shown in the header, e.g. TEST or DEMO. Leave blank for the live system.
+environment =
+
+[company]
+name = Glint Cosmetics Pvt Ltd
+; Printed on debit notes sent to vendors
+address = Akshar Bluechip IT Park, Office No. 801, Plot No. D263, Turbhe, Thane Belapur Road, Navi Mumbai 400705, Maharashtra
+phone = +91-22-20879182
+email =
+; Your own GSTIN. Used to tell the buyer GSTIN apart from the vendor's,
+; and to decide CGST+SGST (same state) vs IGST (other state).
+gstin = 27AACCG1285E1ZT
+
+[paths]
+; All folders can be network paths, e.g. \\SERVER\Invoices\Inbox
+data_dir = data
+; Drop vendor PDFs / scans here (or email-to-folder). Picked up automatically.
+inbox_dir = data/inbox
+; Drop PO and GRN exports from your ERP here (Excel or CSV).
+; File names must start with "po" or "grn", e.g. po_export_11Dec.xlsx
+erp_import_dir = data/erp_import
+
+[ai]
+; yes = read invoices with Claude AI (most accurate, needs internet + API key)
+; no  = offline text reading only (fields usually need manual checking)
+enabled = yes
+api_key =
+model = claude-sonnet-5-5
+
+[tally]
+; TallyPrime must be open with the company loaded, and
+; F1 > Settings > Connectivity > "TallyPrime acts as" = Both / Server, port 9000.
+host = localhost
+port = 9000
+; Exact company name as shown in TallyPrime
+company = Glint Cosmetics Pvt Ltd
+; item = post with stock items, quantities and rates (Item Invoice)
+; accounting = post ledger amounts only (Accounting Invoice)
+voucher_mode = item
+purchase_voucher_type = Purchase
+debit_note_voucher_type = Debit Note
+; Ledger names. {rate} = GST rate (18), {half} = half rate (9)
+purchase_ledger = Purchase GST @{rate}%
+purchase_ledger_interstate = Interstate Purchase GST @{rate}%
+cgst_ledger = Input CGST @{half}%
+sgst_ledger = Input SGST @{half}%
+igst_ledger = Input IGST @{rate}%
+round_off_ledger = Round Off
+; Freight / packing charged on the invoice after the items
+other_charges_ledger = Freight Inward
+; Ledger for rate-difference debit notes (blank = same as purchase ledger)
+rate_difference_ledger =
+; invoice = voucher dated on the supplier invoice date; today = posting date
+voucher_date = invoice
+; Group new supplier ledgers are created under (Tally mapping > Create missing vendor ledgers)
+vendor_group = Sundry Creditors
+; yes = put supplier state, place of supply and GST registration type on each voucher
+gst_voucher_tags = yes
+; yes = post to Tally automatically the moment an invoice is approved
+auto_post = yes
+
+[matching]
+; Allowed rate difference vs PO, in percent (0 = must match exactly)
+rate_tolerance_pct = 0
+; Rupee tolerance for totals and tax arithmetic
+amount_tolerance = 1.00
+; 0-100: how similar an invoice item description must be to a PO item
+fuzzy_threshold = 70
+; yes = invoice is held if no GRN exists yet for the PO
+require_grn = yes
+; Freight / packing billed on an invoice when the PO doesn't include it:
+; hold = put the invoice on hold to confirm, allow = accept it
+charges_not_on_po = hold
+
+[workflow]
+; yes = invoices with zero discrepancies are approved automatically
+; no  = every invoice still needs a click from an approver (safer)
+auto_approve_clean = no
+
+[gst]
+; Optional live GSTIN status check through a GST Suvidha Provider (GSP) API.
+; Leave blank to use offline checks only (format, checksum, state, PO vendor match).
+; The URL gets the GSTIN appended, e.g. https://api.yourgsp.com/gstin/
+online_check_url =
+online_check_key =
+
+[erp_columns]
+; If your ERP export uses different column headings, map them here.
+; Format:  our_field = Their Column Heading
+; Our PO fields:  po_number, po_date, vendor_name, vendor_gstin, item_code,
+;                 description, hsn, qty, uom, rate, gst_rate
+; Our GRN fields: grn_number, grn_date, po_number, item_code, description,
+;                 received_qty, accepted_qty, rejected_qty
+; Example:
+; po_number = PO No.
+; accepted_qty = Qty Accepted

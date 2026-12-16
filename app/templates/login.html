@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% block title %}Sign in{% endblock %}
+{% block page %}
+<div class="login">
+  <section class="brand">
+    {% if has_logo %}<img class="logo-img big" src="/static/logo.png" alt="Glint Cosmetics">{% else %}<span class="wm big" aria-label="Glint Cosmetics">GLINT<small>Cosmetics</small></span>{% endif %}
+    <div>
+      <h1 style="font-size:34px;margin-bottom:10px">InvoiceDesk</h1>
+      <p>Vendor invoices checked against purchase orders and goods receipts, then posted to Tally.</p>
+    </div>
+    <div class="co">{{ company_name }}{% if env_label %}. {{ env_label }}{% endif %}</div>
+  </section>
+  <section class="form">
+    <form method="post" action="/login">
+      <h1>Sign in</h1>
+      {% if err %}<div class="flash bad" role="alert">{{ err }}</div>{% endif %}
+      {% if msg %}<div class="flash ok" role="status">{{ msg }}</div>{% endif %}
+      <p><label for="u">Username</label><input id="u" name="username" autocomplete="username" autofocus required></p>
+      <p><label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required></p>
+      <button class="primary" style="width:100%;padding:9px">Sign in</button>
+      <p class="small muted" style="margin-top:16px">Forgotten your password? Ask an InvoiceDesk administrator in accounts to reset it.</p>
+    </form>
+  </section>
+</div>
+{% endblock %}

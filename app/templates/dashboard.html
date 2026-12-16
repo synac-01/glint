@@ -1,0 +1,63 @@
+{% extends "base.html" %}{% block title %}Dashboard{% endblock %}
+{% block body %}
+<meta http-equiv="refresh" content="{{ 8 if counts.get('RECEIVED') else 60 }}">
+<div class="row" style="justify-content:space-between;align-items:baseline">
+  <h1>Purchase invoices</h1>
+  <span class="small muted">{% if worker.busy %}Reading new invoices now.{% else %}Inbox last checked {{ (worker.last_run or 'just now')[11:16] }}.{% endif %}
+  {% if worker.last_error %}<span class="bad"> Background reader stopped with an error; see Settings.</span>{% endif %}</span>
+</div>
+
+{% set stages = [
+  ('RECEIVED', 'Reading', ''), ('NEEDS_REVIEW', 'Needs review', 'alert'), ('ON_HOLD', 'On hold', 'alert'),
+  ('PENDING_APPROVAL', 'Awaiting approval', 'hot'), ('POSTED', 'Posted to Tally', '') ] %}
+<nav class="pipe" aria-label="Invoice pipeline">
+{% for st, label, tone in stages %}{% set n = counts.get(st, 0) %}
+  <a href="/invoices?status={{ st }}" class="{{ tone if n }}"><span class="bar"></span>
+    <div class="step">{{ loop.index }}. {{ label }}</div><div class="n">{{ n }}</div><div class="amt">₹ {{ (amounts.get(st) or 0)|inr }}</div></a>
+{% endfor %}
+</nav>
+<div class="sub">
+  <span><a href="/invoices?status=DUPLICATE">Duplicates</a> <b>{{ counts.get('DUPLICATE', 0) }}</b></span>
+  <span><a href="/invoices?status=POST_FAILED">Tally posting failed</a> <b class="{{ 'bad' if counts.get('POST_FAILED') }}">{{ counts.get('POST_FAILED', 0) }}</b></span>
+  <span><a href="/invoices?status=REJECTED">Rejected</a> <b>{{ counts.get('REJECTED', 0) }}</b></span>
+  <span><a href="/reports">Debit notes raised</a> <b>{{ dn.n }}</b> worth <b>₹ {{ dn.a|inr }}</b></span>
+</div>
+
+<div class="grid side">
+<div>
+  <div class="panel"><h2>Waiting on you</h2>
+  {% for d in dn_failed %}<div class="issue hold">Debit note {{ d.dn_number }} for {{ d.vendor_name }} did not post: {{ d.tally_status }} <a href="/invoice/{{ d.invoice_id }}">Open invoice</a></div>{% endfor %}
+  {% if attention %}
+  <div class="scroll"><table><thead><tr><th>No.</th><th>Status</th><th>Vendor</th><th>Invoice</th><th class="r">Amount (₹)</th><th>What to do</th></tr></thead><tbody>
+  {% for i in attention %}<tr>
+  <td><a href="/invoice/{{ i.id }}">{{ i.id }}</a></td><td><span class="badge s-{{ i.status }}">{{ STATUS_LABEL[i.status] }}</span></td>
+  <td><a href="/invoice/{{ i.id }}">{{ i.vendor_name or i.file_name }}</a></td><td>{{ i.invoice_no or '' }}</td><td class="r">{{ i.total|inr }}</td>
+  <td class="small">{{ (i.hold_reason or (i.tally_status if i.status=='POST_FAILED' else '') or ('Check the findings and approve' if i.status=='PENDING_APPROVAL' else ''))[:170] }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<div class="empty">Nothing is waiting. New invoices appear here once they've been read and checked.</div>{% endif %}
+  </div>
+</div>
+<div>
+  <div class="panel">
+  <h2>Add invoices</h2>
+  <form id="up" method="post" action="/upload" enctype="multipart/form-data">
+    <div class="drop" id="drop">
+      <p style="margin:0 0 8px">Drop PDF or scanned invoices here</p>
+      <input type="file" name="files" multiple accept=".pdf,.png,.jpg,.jpeg,.webp" onchange="this.form.submit()" aria-label="Choose invoice files">
+    </div>
+  </form>
+  <p class="small muted" style="margin-bottom:0">Files saved to the shared Inbox folder are picked up within 20 seconds.</p>
+  </div>
+  <div class="panel"><h2>Recent activity</h2>
+  {% for a in activity %}<div class="small" style="margin-bottom:7px"><span class="muted num">{{ a.ts[11:16] }}</span> {{ a.username }}: {{ a.action }}
+  {% if a.invoice_id %}<a href="/invoice/{{ a.invoice_id }}">#{{ a.invoice_id }}</a>{% endif %}</div>{% else %}<p class="muted small">No activity yet.</p>{% endfor %}
+  </div>
+</div>
+</div>
+<script>
+const d=document.getElementById('drop'),f=document.getElementById('up');
+['dragenter','dragover'].forEach(e=>d.addEventListener(e,ev=>{ev.preventDefault();d.classList.add('over')}));
+['dragleave','drop'].forEach(e=>d.addEventListener(e,ev=>{ev.preventDefault();d.classList.remove('over')}));
+d.addEventListener('drop',ev=>{f.querySelector('input[type=file]').files=ev.dataTransfer.files;f.submit()});
+</script>
+{% endblock %}

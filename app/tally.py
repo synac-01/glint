@@ -363,16 +363,24 @@ def build_purchase(inv, lines):
         else:
             share = [("cgst_ledger", 0.5), ("sgst_ledger", 0.5)]
         for key, frac in share:
-            tax_entries.append((ledger_name(key, rate), base * rate / 100 * frac))
-    # scale computed tax to the invoice's actual tax heads so paise roundings match the invoice
-    inv_tax = float(inv["igst"] or 0) if inter else float(inv["cgst"] or 0) + float(inv["sgst"] or 0)
-    calc_tax = sum(a for _, a in tax_entries)
-    factor = inv_tax / calc_tax if calc_tax else 0
-    for name, a in tax_entries:
-        a = round(a * factor, 2)
-        used.append(name)
-        body.append(_ledger_entry(name, -a, True))
-        debit_total += a
+            tax_entries.append((key, ledger_name(key, rate), base * rate / 100 * frac))
+    # each tax head (CGST, SGST, IGST) adds up to exactly what the bill charges, split over the rates in
+    # proportion, in whole paise (largest remainder) - so Tally's input credit matches the bill and GSTR-2B
+    for key, head in (("igst_ledger", "igst"),) if inter else (("cgst_ledger", "cgst"), ("sgst_ledger", "sgst")):
+        mine = [(n, a) for k, n, a in tax_entries if k == key]
+        calc = sum(a for _, a in mine)
+        if not mine or not calc:
+            continue
+        paise = int(round(float(inv[head] or 0) * 100))
+        raw = [a / calc * paise for _, a in mine]
+        got = [int(x // 1) for x in raw]
+        for i in sorted(range(len(raw)), key=lambda i: raw[i] - got[i], reverse=True)[:paise - sum(got)]:
+            got[i] += 1
+        for (name, _), p in zip(mine, got):
+            a = p / 100
+            used.append(name)
+            body.append(_ledger_entry(name, -a, True))
+            debit_total += a
 
     other = round(float(inv.get("other_charges") or 0), 2)
     if abs(other) >= 0.01:

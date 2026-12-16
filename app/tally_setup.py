@@ -40,6 +40,9 @@ def _pick(cands, want_rate, ledgers, prefer=("input", "purchase")):
     rateless = [c for c in cands if not ledgers[c]["rate"] and not _num_in(c)]
     if len(rateless) == 1:
         return rateless[0], "only ledger of this kind"
+    gst_named = [c for c in rateless if "gst" in c.lower() and not _old_tax(c)]
+    if len(gst_named) == 1:                 # e.g. LOCAL PURCHASE GST beside "Purchase A/c" or old pre-GST ledgers
+        return gst_named[0], "only GST ledger of this kind"
     if rateless:
         rateless.sort(key=lambda c: (_old_tax(c), not any(p in c.lower() for p in prefer), "gst" not in c.lower(),
                                      len(c)))

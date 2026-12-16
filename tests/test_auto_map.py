@@ -4,7 +4,8 @@ from app import config, tally, tally_setup
 
 def fake_masters(refresh=False):
     led = {n: {"group": "Purchase Accounts", "rate": 0, "duty": ""} for n in
-           ("LOCAL PURCHASE GST", "INTERSTATE PURCHASE GST", "Consumables 5%", "Consumable (12%)", "Purchase Return")}
+           ("LOCAL PURCHASE GST", "INTERSTATE PURCHASE GST", "Consumables 5%", "Consumable (12%)", "Purchase Return",
+            "Purchase A/c", "Local Purchase @ VAT")}
     for r in (2.5, 6, 9, 14):
         for h in ("CGST", "SGST"):
             led[f"{r:g}% {h}-Input"] = {"group": "Duties & Taxes", "rate": 0, "duty": ""}

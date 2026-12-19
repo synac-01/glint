@@ -2,7 +2,7 @@
 <html lang="en-IN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{% block title %}InvoiceDesk{% endblock %} | Glint InvoiceDesk</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css?v={{ app_version }}-8">
+<link rel="stylesheet" href="/static/style.css?v={{ app_version }}-9">
 </head><body>
 {% if user %}
 <header class="top"><div class="in">
@@ -54,6 +54,17 @@
     }
   }
   document.addEventListener("click", keep, true);
+  // a Shift/Ctrl-click on a form button asks for a new window as well: submit it here instead
+  function press(e) {
+    var b = e.target.closest && e.target.closest("button, input[type=submit]");
+    if (!b || !b.form || !(e.shiftKey || e.ctrlKey || e.metaKey || e.button === 1)) return;
+    e.preventDefault();
+    if (b.form.onsubmit && b.form.onsubmit() === false) return;     // keep the "Are you sure?" question
+    b.form.removeAttribute("target");
+    HTMLFormElement.prototype.submit.call(b.form);
+  }
+  document.addEventListener("click", press, true);
+  document.addEventListener("auxclick", press, true);
   document.addEventListener("auxclick", keep, true);
   document.addEventListener("submit", function (e) { if (e.target.target) e.target.removeAttribute("target"); }, true);
   var open = window.open;

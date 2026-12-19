@@ -39,14 +39,14 @@
 </div>
 <div>
   <div class="panel">
-  <h2>Add invoices</h2>
+  <h2>Add bills, POs and GRNs</h2>
   <form id="up" method="post" action="/upload" enctype="multipart/form-data">
     <div class="drop" id="drop">
-      <p style="margin:0 0 8px">Drop PDF or scanned invoices here</p>
-      <input type="file" name="files" multiple accept=".pdf,.png,.jpg,.jpeg,.webp" onchange="this.form.submit()" aria-label="Choose invoice files">
+      <p style="margin:0 0 8px">Drop bills, POs and GRNs here, all together</p>
+      <input type="file" name="files" multiple accept=".pdf,.png,.jpg,.jpeg,.webp" onchange="this.form.submit()" aria-label="Choose bills, POs and GRNs">
     </div>
   </form>
-  <p class="small muted" style="margin-bottom:0">Files saved to the shared Inbox folder are picked up within 20 seconds.</p>
+  <p class="small muted" style="margin-bottom:0">Each file is sorted by what it says: bills go to Invoices, POs and GRNs to PO &amp; GRN. Files saved to the shared Inbox folder are picked up within 20 seconds.</p>
   </div>
   <div class="panel"><h2>Recent activity</h2>
   {% for a in activity %}<div class="small" style="margin-bottom:7px"><span class="muted num">{{ a.ts[11:16] }}</span> {{ a.username }}: {{ a.action }}

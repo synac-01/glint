@@ -137,6 +137,36 @@ def _ai_on():
     return config.get_bool("ai", "enabled", True) and bool(config.get("ai", "api_key"))
 
 
+KIND_SCHEMA = {"type": "object", "properties": {"kind": {"type": "string", "enum": ["invoice", "po", "grn"]}},
+               "required": ["kind"]}
+KIND_PROMPT = ("Is this document a supplier's tax invoice or bill (invoice), a purchase order issued by "
+               "{company} (po), or a goods receipt note recording what {company} received (grn)? "
+               "Answer with kind only. Reply with JSON only.")
+
+
+def kind(path: Path) -> str:
+    """'invoice', 'po' or 'grn', from the words on the first page, so everything can be dropped in one place.
+    Glint's bills say TAX INVOICE, its POs PURCHASE ORDER, its GRNs GOODS RECEIPT / GRN. Only a page with none
+    of these is asked of the local AI (if it is installed); anything still unclear is treated as a bill."""
+    import re
+    from . import ocr
+    try:
+        pages, _ = ocr.pages(path)
+    except Exception:
+        return "invoice"                    # unreadable: the normal reading reports it
+    text = " ".join(w[4] for w in (pages[0] if pages else [])).upper()
+    if re.search(r"TAX\s*INVOICE|BILL\s*OF\s*SUPPLY", text):
+        return "invoice"
+    if re.search(r"PURCHASE\s*ORDER", text):
+        return "po"
+    if len(re.findall(r"GOODS\s*RECEIPT|\bG\.?R\.?N\b", text)) >= 2:
+        return "grn"
+    if re.search(r"\bINVOICE\b", text):
+        return "invoice"
+    d = _local(path, KIND_SCHEMA, KIND_PROMPT)
+    return d["kind"] if d and d.get("kind") in ("invoice", "po", "grn") else "invoice"
+
+
 def _local(path, schema, prompt):
     """The local AI's reading, or None if it isn't installed / running (the caller keeps what it has)."""
     from . import local_ai

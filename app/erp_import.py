@@ -184,11 +184,26 @@ def save_records(kind, recs, source):
     return len(recs)
 
 
+def kind_of(filename, content):
+    """'invoice', 'po' or 'grn' for an uploaded PDF or scan (see extraction.kind)."""
+    from tempfile import NamedTemporaryFile
+    from . import extraction
+    with NamedTemporaryFile(suffix=Path(filename).suffix or ".pdf", delete=False) as t:
+        t.write(content)
+    try:
+        return extraction.kind(Path(t.name))
+    finally:
+        Path(t.name).unlink(missing_ok=True)
+
+
 def import_document(filename, content, kind=None, username="system"):
     """A scanned or PDF purchase order / goods receipt note, read by AI."""
     from . import extraction
     name = Path(filename).name.lower()
-    kind = kind or ("grn" if "grn" in name or "receipt" in name or "mrn" in name else "po")
+    if not kind:
+        found = kind_of(filename, content)              # what the page says, not the file name
+        kind = found if found in ("po", "grn") else \
+            ("grn" if "grn" in name or "receipt" in name or "mrn" in name else "po")
     folder = config.path("data_dir", "data") / "erp_documents"
     folder.mkdir(exist_ok=True)
     path = folder / f"{datetime.now():%Y%m%d_%H%M%S}_{Path(filename).name}"

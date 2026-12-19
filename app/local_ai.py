@@ -5,9 +5,9 @@ InvoiceDesk's own invoice/PO/GRN questions plus Glint's context file, and answer
 as the online AI reader, so matching, GST checks and Tally posting work unchanged.
 """
 import base64
+import hashlib
 import io
 import json
-import shutil
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -15,6 +15,7 @@ from pathlib import Path
 from . import config
 
 CONTEXT_DEFAULT = Path(__file__).with_name("local_ai_context.md")
+_SHIPPED = {"45bcba05eeaec95e8be6d7b1e59262a0634b9303a37e3f5945c9f924a450f4d3"}   # context files earlier versions installed (1.6.0)
 # no system proxy for a call to this server
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -37,11 +38,18 @@ def url():
 
 
 def context_file():
-    """The editable copy in data\\ (kept across updates); created from the built-in one the first time."""
-    p = config.path("data_dir", "data") / "local_ai_context.md"
-    if not p.exists():
-        p.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(CONTEXT_DEFAULT, p)
+    """The editable copy in data\\. A newer built-in version replaces it on update, unless someone has edited
+    it since (compared with the built-in copy it was made from, kept next to it)."""
+    data = config.path("data_dir", "data")
+    p, was = data / "local_ai_context.md", data / "local_ai_context.installed.md"
+    new = CONTEXT_DEFAULT.read_bytes()
+    if p.exists() and not was.exists() and hashlib.sha256(p.read_bytes()).hexdigest() in _SHIPPED:
+        was.write_bytes(p.read_bytes())         # made by 1.6.0, before the reference copy existed
+    edited = p.exists() and (not was.exists() or p.read_bytes() != was.read_bytes())
+    if not edited and (not p.exists() or p.read_bytes() != new):
+        data.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(new)
+        was.write_bytes(new)
     return p
 
 

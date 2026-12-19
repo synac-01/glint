@@ -207,3 +207,19 @@ def test_bills_can_never_be_sent_off_the_server(monkeypatch):
     real["url"] = "https://some-cloud-ai.example.com"
     with pytest.raises(local_ai.LocalAIError):
         local_ai.read(PDF, extraction.INVOICE_SCHEMA, extraction.PROMPT)
+
+
+def test_context_file_updates_itself_unless_someone_edited_it(monkeypatch, tmp_path):
+    import hashlib
+    monkeypatch.setattr(config, "path", lambda key, d: tmp_path)
+    f = local_ai.context_file()
+    assert f.read_bytes() == local_ai.CONTEXT_DEFAULT.read_bytes()
+    old = b"# the 1.6.0 context file\n"                                      # installed by 1.6.0 (no reference copy)
+    f.write_bytes(old)
+    (tmp_path / "local_ai_context.installed.md").unlink()
+    monkeypatch.setattr(local_ai, "_SHIPPED", {hashlib.sha256(old).hexdigest()})
+    assert local_ai.context_file().read_bytes() == local_ai.CONTEXT_DEFAULT.read_bytes()   # refreshed
+    f.write_bytes(b"# Glint's own notes about a new supplier\n")             # someone edits it in Notepad
+    assert local_ai.context_file().read_bytes() == b"# Glint's own notes about a new supplier\n"  # kept
+    assert "PURCHASE ORDER" in local_ai.CONTEXT_DEFAULT.read_text() and "Never use the PO number" in \
+        local_ai.CONTEXT_DEFAULT.read_text()

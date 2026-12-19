@@ -173,11 +173,34 @@ LOCAL_AI_ASKED = set()     # invoices someone asked to read again with the local
 def process(iid, username="system"):
     with _proc_lock:
         inv, _ = get(iid)
+        if inv is None:                     # already moved to PO & GRN (e.g. the same PO dropped twice)
+            return "MOVED"
         if inv["status"] == "RECEIVED":
             local = iid in LOCAL_AI_ASKED
             LOCAL_AI_ASKED.discard(iid)
+            if not local and _file_elsewhere(inv, username):
+                return "MOVED"
             extract(iid, username, local=local)
         return evaluate(iid, username)
+
+
+def _file_elsewhere(inv, username):
+    """A PO or GRN dropped in with the bills goes to PO & GRN instead of being read as a bill."""
+    from . import erp_import
+    path = Path(inv["file_path"])
+    k = extraction.kind(path)
+    if k == "invoice":
+        return False
+    name = inv["file_name"] or path.name
+    _, n = erp_import.import_file(name, path.read_bytes(), k, username)
+    with db.tx() as c:
+        c.execute("DELETE FROM invoice_lines WHERE invoice_id=?", (inv["id"],))
+        c.execute("DELETE FROM invoices WHERE id=?", (inv["id"],))
+        c.execute("UPDATE audit_log SET invoice_id=NULL WHERE invoice_id=?", (inv["id"],))
+    db.audit(username, None, f"{name} is a {'PO' if k == 'po' else 'GRN'}: moved to PO & GRN",
+             f"{n} lines imported")
+    reevaluate_open()                       # bills waiting for this PO/GRN are checked again
+    return True
 
 
 def reevaluate_open():

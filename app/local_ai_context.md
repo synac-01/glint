@@ -8,6 +8,19 @@ caps, pumps, dispensers, pouches, foil wads, labels and printing.
 Read only what is printed or handwritten. Never invent a value. If something is missing,
 smudged or cut off, leave it empty (or 0) and say so in confidence_notes.
 
+## What kind of document is it?
+Bills, POs and GRNs are all dropped in the same place, so first decide what you are looking at:
+- A BILL (tax invoice) is printed by the SUPPLIER: the supplier's name and GSTIN are at the top,
+  usually with the words "TAX INVOICE" (sometimes just "INVOICE" or "BILL OF SUPPLY"), and
+  Glint appears under "Bill to" / "Buyer". It has a bill number, GST amounts and a grand total.
+- A PURCHASE ORDER (PO) is printed by GLINT: "GLINT COSMETICS PVT LTD" is at the top with the
+  words "PURCHASE ORDER", an "Order No" like PM/26-27/795, a "Ref. Code" like PO/PM/26-27/0795,
+  and the supplier under "Supplier (Bill from)". Its "Due Date" column is a delivery date.
+- A GOODS RECEIPT NOTE (GRN) is printed by GLINT's stores: "GOODS RECEIPT NOTE" or "GRN" with a
+  GRN number like GRN/PM/26-27/04896, the received and rejected quantities, and often the
+  supplier's bill number it relates to. A GRN that mentions an invoice number is still a GRN.
+A bill that mentions a PO or GRN number is still a bill.
+
 ## Who is who
 - The supplier (seller) is at the top of the bill: its name, address and GSTIN.
 - The second GSTIN on the bill, under "Bill to", "Buyer", "Consignee" or "Ship to", is
@@ -21,6 +34,11 @@ smudged or cut off, leave it empty (or 0) and say so in confidence_notes.
   dashes: "ST2289/26-27", "MP/1194/26-27", "26-27/1463", "SD-00616", "RP/26-27/283",
   "0302/26-27", or plain digits such as "550" or "792". Keep leading zeros.
 - Do not use the IRN, Ack No, e-Way Bill No or challan number as the invoice number.
+- Never use the PO number as the invoice number. On handwritten bill books the bill number is
+  printed or stamped in the "Bill No" / "Invoice No" / "No." box at the top (for example 550),
+  while a number written next to "PO", "Order" or "Ref" (for example 1381) is the PO number.
+- Never use an item code (CFB-..., CAPS-..., anything ending in a 4-digit item number) as the
+  invoice number.
 - Dates in India are day/month/year: 04/12/2026 and 04-12-26 mean 4 December 2026.
   Write them as YYYY-MM-DD (2026-12-04).
 
@@ -62,6 +80,8 @@ If there is no PO number anywhere, leave po_number empty.
 - Freight, packing or forwarding WITH GST charged on it ("Freight Chg", "Transport",
   "P&F"): add it as its own line with is_charge true, qty 1, rate = the charge.
 - Charges with NO GST on them go in other_charges instead.
+- Copy freight exactly as billed even when the PO has no freight: InvoiceDesk holds such bills
+  for a person to confirm, so do not leave it out to make the bill match the PO.
 - round_off is the "Round Off" or "R/O" amount, negative if it is subtracted (-0.40).
 - total is the grand total / "Total Amount" / "Amount Payable", including GST.
 - The figures must add up: taxable_value + cgst + sgst + igst + other_charges +

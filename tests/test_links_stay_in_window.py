@@ -61,6 +61,14 @@ def test_no_link_on_any_page_opens_a_new_window(erp):
                         checked += 1
                         assert not popups, f"{how} on {href} (page {path}) opened a new window: {popups}"
                         assert pg.url.startswith(base), f"{href} left InvoiceDesk: {pg.url}"
+            # Shift / Ctrl / middle-click on a form button (e.g. "Read again with local AI") submits it here
+            for how in ({"modifiers": ["Shift"]}, {"modifiers": ["Control"]}, {"button": "middle"}):
+                pg.goto(base + f"/invoice/{iid}")
+                pg.locator("button", has_text="Re-check").first.click(timeout=5000, **how)
+                pg.wait_for_load_state()
+                checked += 1
+                assert not popups, f"{how} on the Re-check button opened a new window: {popups}"
+                assert pg.url.startswith(base + f"/invoice/{iid}"), pg.url
             # code that asks for a new window, or a link/form with a target, stays here too
             pg.goto(base + "/invoices")
             pg.evaluate("void window.open('/reports')")

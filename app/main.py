@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import JSONResponse, FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
@@ -13,7 +13,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from . import (auth, config, db, erp_import, extraction, gst, local_ai, money, reports, tally, tally_setup, worker,
                workflow)
 
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.6.1"
 
 HERE = Path(__file__).parent
 
@@ -302,6 +302,17 @@ def invoice_recheck(request: Request, iid: int):
     return go(f"/invoice/{iid}", f"Re-checked: {STATUS_LABEL.get(st, st)}")
 
 
+@app.exception_handler(405)
+async def wrong_method(request: Request, exc):
+    """A button's address opened as a page (a new tab, a bookmark): go to the page the button is on."""
+    if request.method == "GET":
+        parts = request.url.path.rstrip("/").split("/")
+        back = "/".join(parts[:3]) if len(parts) > 3 and parts[1] in ("invoice", "po") else \
+            ("/" + parts[1] if len(parts) > 1 and parts[1] in ("settings", "mapping", "erp", "account") else "/")
+        return RedirectResponse(back, status_code=303)
+    return JSONResponse({"detail": "Method Not Allowed"}, status_code=405)
+
+
 @app.post("/invoice/{iid}/reextract")
 def invoice_reextract(request: Request, iid: int, local: str = Form("")):
     u = require(request)
@@ -322,6 +333,8 @@ def invoice_reextract(request: Request, iid: int, local: str = Form("")):
                                      "shows the new reading when you open it again.")
     db.execute("UPDATE invoices SET status='RECEIVED' WHERE id=? AND status NOT IN ('APPROVED','POSTED')", (iid,))
     st = workflow.process(iid, u["username"])
+    if st == "MOVED":
+        return go("/erp", "That file is a PO or GRN, so it was moved to PO & GRN")
     return go(f"/invoice/{iid}", f"Read again: {STATUS_LABEL.get(st, st)}")
 
 
@@ -431,6 +444,12 @@ async def erp_upload(request: Request, files: list[UploadFile] = File(...), kind
             content = await f.read()
             if len(content) > 50 * 1024 * 1024:
                 raise ValueError("file is larger than 50 MB")
+            if kind == "auto" and Path(f.filename).suffix.lower() in extraction.MEDIA and \
+                    erp_import.kind_of(f.filename, content) == "invoice":
+                workflow.store_file(f.filename, content, "upload", u["username"])   # a bill: to Invoices
+                worker.wake.set()
+                msgs.append(f"{f.filename}: a bill, sent to Invoices")
+                continue
             k, n = erp_import.import_file(f.filename, content, None if kind == "auto" else kind, u["username"])
             msgs.append(f"{f.filename}: {n} {k.upper()} lines")
         except Exception as e:

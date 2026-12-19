@@ -39,6 +39,17 @@ enabled = yes
 api_key =
 model = claude-sonnet-5-5
 
+[local_ai]
+; AI model on this server (installed by the Glint local AI setup). Used only when the built-in reader
+; has problems with a bill, or when someone clicks "Read again with local AI". Nothing leaves the server.
+enabled = yes
+url = http://127.0.0.1:11434
+model = gemma4:26b
+; processor cores it may use, so Tally stays quick
+cpu_threads = 4
+; unloads from memory this long after the last bill
+keep_alive = 10m
+
 [tally]
 ; TallyPrime must be open with the company loaded, and
 ; F1 > Settings > Connectivity > "TallyPrime acts as" = Both / Server, port 9000.

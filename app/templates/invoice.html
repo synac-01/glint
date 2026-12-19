@@ -6,6 +6,7 @@
     {% if inv.status not in ['APPROVED','POSTED','REJECTED','POST_FAILED'] %}
       <form method="post" action="/invoice/{{ inv.id }}/recheck"><button title="Run GST + PO + GRN checks again (e.g. after new ERP data)">Re-check</button></form>
       <form method="post" action="/invoice/{{ inv.id }}/reextract" onsubmit="return confirm('Read the file again with AI? Your manual edits will be replaced.')"><button>Read the file again</button></form>
+      {% if local_ai_ok %}<form method="post" action="/invoice/{{ inv.id }}/reextract" onsubmit="return confirm('Read this bill again with the local AI on the server? It takes a minute or two, and your manual edits will be replaced.')"><input type="hidden" name="local" value="1"><button>Read again with local AI</button></form>{% endif %}
     {% endif %}
   </div>
 </div>

@@ -43,6 +43,19 @@
     <button formaction="/settings/test-ai" formnovalidate>Test AI connection</button></div>
 </form>
 </div>
+<form class="panel" method="post" action="/settings/local-ai">
+  <h2>Local AI on this server</h2>
+  <p class="small muted" style="margin-top:0">An AI model installed on this server (Glint local AI setup). When the built-in reader
+    has problems with a bill, the local AI reads it again. Bills never leave the server.</p>
+  <p class="{{ 'ok' if local_ai_status[0] else 'muted' }}" style="margin:6px 0"><b>{{ 'Ready' if local_ai_status[0] else 'Not available' }}:</b> {{ local_ai_status[1] }}</p>
+  <div class="fields">
+    <div><label for="la">Local AI</label><select id="la" name="enabled">
+      <option value="yes" {{ 'selected' if local_ai_on }}>On (use it when a bill has problems)</option>
+      <option value="no" {{ 'selected' if not local_ai_on }}>Off</option></select></div>
+  </div>
+  <p class="small muted">What the AI knows about Glint's bills is in <code>{{ local_ai_context }}</code>. Edit it with Notepad to teach it a new supplier's format.</p>
+  <div class="row" style="margin-top:12px"><button class="primary">Save and check</button></div>
+</form>
 <div class="panel"><h2>Configuration file</h2>
 <div class="row">
   <form method="post" action="/settings/reload"><button>Reload config.ini</button></form>

@@ -10,9 +10,10 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import auth, config, db, erp_import, extraction, gst, money, reports, tally, tally_setup, worker, workflow
+from . import (auth, config, db, erp_import, extraction, gst, local_ai, money, reports, tally, tally_setup, worker,
+               workflow)
 
-APP_VERSION = "1.5.7"
+APP_VERSION = "1.6.0"
 
 HERE = Path(__file__).parent
 
@@ -224,7 +225,7 @@ def invoice(request: Request, iid: int):
         return go("/invoices", "Invoice not found", err=True)
     dns = db.rows("SELECT * FROM debit_notes WHERE invoice_id=? ORDER BY id", (iid,))
     log = db.rows("SELECT * FROM audit_log WHERE invoice_id=? ORDER BY id", (iid,))
-    return page(request, "invoice.html", inv=inv, lines=lines, dns=dns, log=log,
+    return page(request, "invoice.html", inv=inv, lines=lines, dns=dns, log=log, local_ai_ok=local_ai.status()[0],
                 checks=db.jload(inv["gst_checks"]), recon=db.jload(inv["recon"]), issues=db.jload(inv["issues"]),
                 editable=inv["status"] in ("NEEDS_REVIEW", "ON_HOLD", "DUPLICATE", "PENDING_APPROVAL"))
 
@@ -302,8 +303,23 @@ def invoice_recheck(request: Request, iid: int):
 
 
 @app.post("/invoice/{iid}/reextract")
-def invoice_reextract(request: Request, iid: int):
+def invoice_reextract(request: Request, iid: int, local: str = Form("")):
     u = require(request)
+    if local:
+        # minutes on a server without a graphics card: the background worker reads it, the page doesn't wait
+        ok, why = local_ai.status()
+        if not ok:
+            return go(f"/invoice/{iid}", f"The local AI can't read it: {why}", err=True)
+        with db.tx() as c:
+            n = c.execute("UPDATE invoices SET status='RECEIVED' WHERE id=? AND status NOT IN ('APPROVED','POSTED')",
+                          (iid,)).rowcount
+        if not n:
+            return go(f"/invoice/{iid}", "Approved and posted invoices are not read again", err=True)
+        workflow.LOCAL_AI_ASKED.add(iid)
+        db.audit(u["username"], iid, "Asked the local AI to read it again", "")
+        worker.wake.set()
+        return go(f"/invoice/{iid}", "The local AI is reading this bill. It takes a minute or two; this page "
+                                     "shows the new reading when you open it again.")
     db.execute("UPDATE invoices SET status='RECEIVED' WHERE id=? AND status NOT IN ('APPROVED','POSTED')", (iid,))
     st = workflow.process(iid, u["username"])
     return go(f"/invoice/{iid}", f"Read again: {STATUS_LABEL.get(st, st)}")
@@ -562,7 +578,9 @@ def settings(request: Request):
                 tally_companies=request.session.get("tally_companies", []), ai_on=config.get_bool("ai", "enabled", True),
                 ai_key_set=bool(config.get("ai", "api_key")), cfg={s: config.section(s) for s in
                                                 ("company", "paths", "ai", "tally", "matching", "workflow", "gst")},
-                config_path=config.CONFIG_PATH, users=db.rows("SELECT * FROM users ORDER BY username"))
+                config_path=config.CONFIG_PATH, users=db.rows("SELECT * FROM users ORDER BY username"),
+                local_ai_status=local_ai.status(), local_ai_on=local_ai.enabled(),
+                local_ai_context=local_ai.context_file())
 
 
 @app.post("/settings/test-tally")
@@ -613,6 +631,15 @@ def save_ai(request: Request, api_key: str = Form(""), enabled: str = Form("yes"
     config.save_values("ai", vals)
     db.audit(u["username"], None, "AI reading settings changed", f"enabled={vals['enabled']}" + (", new key" if api_key.strip() else ""))
     return go("/settings", "AI reading settings saved")
+
+
+@app.post("/settings/local-ai")
+def save_local_ai(request: Request, enabled: str = Form("yes")):
+    u = require(request, "admin")
+    config.save_values("local_ai", {"enabled": "no" if enabled == "no" else "yes"})
+    db.audit(u["username"], None, "Local AI setting changed", f"enabled={enabled}")
+    ok, why = local_ai.status()
+    return go("/settings", f"Local AI: {why}", err=not ok and enabled != "no")
 
 
 @app.post("/settings/test-ai")

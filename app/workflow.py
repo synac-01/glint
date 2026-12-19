@@ -84,10 +84,10 @@ def save_fields(iid, data: dict, lines: list, username, note="Edited"):
         db.audit(username, iid, note, {k: data.get(k) for k in ("vendor_gstin", "invoice_no", "po_number", "total")})
 
 
-def extract(iid, username="system"):
+def extract(iid, username="system", local=False):
     inv, _ = get(iid)
     try:
-        data, method, notes = extraction.extract(Path(inv["file_path"]))
+        data, method, notes = extraction.extract(Path(inv["file_path"]), local=local)
     except Exception as e:
         db.execute("UPDATE invoices SET status='NEEDS_REVIEW', extraction_notes=?, updated_at=? WHERE id=?",
                    (f"Could not read file: {e}", db.now(), iid))
@@ -97,7 +97,8 @@ def extract(iid, username="system"):
     save_fields(iid, data, lines, "system")
     db.execute("UPDATE invoices SET extraction_method=?, extraction_notes=?, raw_json=?, updated_at=? WHERE id=?",
                (method, notes, json.dumps(data | {"lines": lines}), db.now(), iid))
-    db.audit(username, iid, "Read by AI" if method == "AI" else "Read by offline reader", notes or "All fields read")
+    db.audit(username, iid, {"AI": "Read by AI", "Local AI": "Read by the local AI on this server"}.get(
+        method, "Read by offline reader"), notes or "All fields read")
 
 
 def evaluate(iid, username="system"):
@@ -166,11 +167,16 @@ def evaluate(iid, username="system"):
     return status
 
 
+LOCAL_AI_ASKED = set()     # invoices someone asked to read again with the local AI (picked up by the worker)
+
+
 def process(iid, username="system"):
     with _proc_lock:
         inv, _ = get(iid)
         if inv["status"] == "RECEIVED":
-            extract(iid, username)
+            local = iid in LOCAL_AI_ASKED
+            LOCAL_AI_ASKED.discard(iid)
+            extract(iid, username, local=local)
         return evaluate(iid, username)
 
 

@@ -2,6 +2,8 @@
 
 With an AI key: Claude AI (reads digital and scanned PDFs, photos, handwriting).
 Without one:   offline reading (app.offline_reader): PDF text or built-in OCR, no internet needed.
+Local AI:      when the offline reading has problems, the AI model on this server (app.local_ai) reads it
+               again and the better of the two readings is kept. Nothing leaves the server.
 """
 import base64
 from pathlib import Path
@@ -135,13 +137,26 @@ def _ai_on():
     return config.get_bool("ai", "enabled", True) and bool(config.get("ai", "api_key"))
 
 
+def _local(path, schema, prompt):
+    """The local AI's reading, or None if it isn't installed / running (the caller keeps what it has)."""
+    from . import local_ai
+    if not local_ai.enabled():
+        return None
+    try:
+        return local_ai.read(path, schema, prompt)
+    except Exception:
+        return None
+
+
 def extract_po(path: Path) -> dict:
-    """AI when a key is set, otherwise the offline OCR reader."""
+    """AI when a key is set, otherwise the offline OCR reader; the local AI if that finds no lines."""
     if _ai_on():
         d = _ai_call(path, PO_SCHEMA, PO_PROMPT)
     else:
         from .offline_reader import read_po
-        d = read_po(path)
+        d = read_po(path)                     # a file that isn't a PDF/image says so, as before
+        if not any(float(l.get("qty") or 0) > 0 for l in d.get("lines") or []):
+            d = _local(path, PO_SCHEMA, PO_PROMPT) or d
     d["lines"] = [l for l in d.get("lines") or [] if float(l.get("qty") or 0) > 0]
     return d
 
@@ -151,7 +166,9 @@ def extract_grn(path: Path) -> dict:
         d = _ai_call(path, GRN_SCHEMA, GRN_PROMPT)
     else:
         from .offline_reader import read_grn
-        d = read_grn(path)
+        d = read_grn(path)                     # a file that isn't a PDF/image says so, as before
+        if not any(l.get("received_qty") is not None for l in d.get("lines") or []):
+            d = _local(path, GRN_SCHEMA, GRN_PROMPT) or d
     d["lines"] = [l for l in d.get("lines") or [] if l.get("received_qty") is not None]
     return d
 
@@ -160,18 +177,69 @@ def _ai_extract(path: Path) -> dict:
     return _ai_call(path, INVOICE_SCHEMA, PROMPT)
 
 
-def extract(path: Path):
-    """Returns (data, method, notes)."""
+def problems(d: dict) -> list:
+    """What's wrong with a reading, in words. Empty = it adds up and has what matching and Tally need."""
+    from .gst import gstin_checksum_ok
+    out = []
+    g = d.get("vendor_gstin") or ""
+    if not g or not gstin_checksum_ok(g) or g == config.company_gstin():
+        out.append("supplier GSTIN missing or invalid")
+    if not d.get("invoice_no"):
+        out.append("no bill number")
+    if not d.get("invoice_date"):
+        out.append("no bill date")
+    lines = d.get("lines") or []
+    if not lines:
+        out.append("no item lines")
+    tax = d["cgst"] + d["sgst"] + d["igst"]
+    if not d["total"]:
+        out.append("no total")
+    elif abs(d["taxable_value"] + tax + d["other_charges"] + d["round_off"] - d["total"]) > 1:
+        out.append("taxable value + GST does not add up to the total")
+    if lines and abs(sum(l["taxable"] for l in lines) - d["taxable_value"]) > 1:
+        out.append("item lines do not add up to the taxable value")
+    if any(l["qty"] and l["rate"] and abs(l["qty"] * l["rate"] - l["taxable"]) > max(1, l["taxable"] * 0.01)
+           for l in lines if not l["discount"]):
+        out.append("a line's quantity x rate does not match its amount")
+    return out
+
+
+def extract(path: Path, local=False):
+    """Returns (data, method, notes). local=True: read with the local AI straight away (the 'read again' button)."""
     errors = []
-    if _ai_on():
+    if _ai_on() and not local:
         try:
             d = _ai_extract(path)
             return _clean(d), "AI", d.get("confidence_notes", "")
         except Exception as e:
             errors.append(f"AI reading failed ({e}); used offline reading instead.")
     from .offline_reader import read_invoice
-    d = read_invoice(path)
-    return _clean(d), "Offline", " ".join(errors + [d["confidence_notes"]])
+    from . import local_ai
+    best, method, notes = None, "Offline", ""
+    if not local:
+        raw = read_invoice(path)               # a file that isn't a PDF/image stops here, as before
+        best, notes = _clean(raw), raw["confidence_notes"]
+    issues = problems(best) if best else ["not read yet"]
+    if issues and (local or local_ai.enabled()):
+        try:
+            d = _clean(local_ai.read(path, INVOICE_SCHEMA, PROMPT))
+            if best is None or len(problems(d)) < len(issues):
+                left = problems(d)
+                best, method = d, "Local AI"
+                notes = " ".join(filter(None, [d["confidence_notes"],
+                                               "Still to check: " + "; ".join(left) + "." if left else ""]))
+                if issues != ["not read yet"]:
+                    notes = f"The built-in reader had problems ({'; '.join(issues)}); read again by the local AI. " + notes
+            elif local:
+                errors.append("The local AI's reading was not better, so the earlier one is kept.")
+        except local_ai.LocalAIError as e:
+            if local:
+                raise
+            if "not running" not in str(e):     # not installed is normal; anything else is worth a note
+                errors.append(f"Local AI could not help ({e}).")
+    if best is None:
+        raise RuntimeError("No reading available")
+    return best, method, " ".join(errors + [notes]).strip()
 
 
 def _clean(d: dict) -> dict:

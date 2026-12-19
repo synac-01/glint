@@ -97,6 +97,19 @@ For each invoice the app captures:
 
 These appear in the **Captured details** panel at the top of each invoice. The Excel export's **Invoice Lines** sheet has one row per item. Packing is also printed under each item on the Tally voucher.
 
+## 3b. Local AI on the server (optional)
+
+For bills the built-in reader struggles with (messy scans, handwritten bill books), an AI model can run on the
+server itself: run the **Glint Local AI setup** (`Glint-LocalAI-Setup.zip`, Install.cmd) once. It installs Ollama
+and Google's Gemma 4 in `C:\GlintLocalAI`, listening on 127.0.0.1 only and blocked from the internet.
+
+- InvoiceDesk finds it by itself: **Settings > Local AI on this server** says **Ready**.
+- When the built-in reading has problems (no lines, totals that don't add up, a missing GSTIN or bill number),
+  the local AI reads the bill again and the better reading is kept. Invoice pages also have
+  **Read again with local AI**.
+- What it knows about Glint's bills is in `data\local_ai_context.md`; edit it with Notepad.
+- InvoiceDesk refuses a `[local_ai] url` that is not this server, so bills never leave it.
+
 ## 4. Shared folders
 
 * **Inbox** (`data\inbox`): right-click > *Properties > Sharing > Share* so staff can save or scan invoices into `\\SERVER-PC-NAME\inbox`. If your email can auto-save attachments to a folder (Outlook rules, Gmail desktop tools), point it here for fully hands-off intake. Picked-up files move to `inbox\picked_up`.

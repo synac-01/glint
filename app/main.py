@@ -13,7 +13,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from . import (auth, config, db, erp_import, extraction, gst, local_ai, money, reports, tally, tally_setup, worker,
                workflow)
 
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.6.2"
 
 HERE = Path(__file__).parent
 

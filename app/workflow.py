@@ -170,18 +170,71 @@ def evaluate(iid, username="system"):
 LOCAL_AI_ASKED = set()     # invoices someone asked to read again with the local AI (picked up by the worker)
 
 
+_reading = set()           # invoices being read right now (reading can take minutes with the local AI)
+
+
 def process(iid, username="system"):
+    """Reads a new invoice and checks it. The slow part (OCR, local AI) runs outside the shared lock, so
+    other bills, uploads, re-checks and approvals carry on while one bill is being read."""
     with _proc_lock:
         inv, _ = get(iid)
         if inv is None:                     # already moved to PO & GRN (e.g. the same PO dropped twice)
             return "MOVED"
-        if inv["status"] == "RECEIVED":
-            local = iid in LOCAL_AI_ASKED
-            LOCAL_AI_ASKED.discard(iid)
-            if not local and _file_elsewhere(inv, username):
-                return "MOVED"
-            extract(iid, username, local=local)
+        if inv["status"] != "RECEIVED":
+            return evaluate(iid, username)
+        if iid in _reading:                 # being read by someone else right now
+            return "RECEIVED"
+        _reading.add(iid)
+        local = iid in LOCAL_AI_ASKED
+        LOCAL_AI_ASKED.discard(iid)
+    try:
+        if not local and _file_elsewhere(inv, username):
+            return "MOVED"
+        extract(iid, username, local=local)
+    finally:
+        _reading.discard(iid)
+    with _proc_lock:
+        if get(iid)[0] is None:
+            return "MOVED"
         return evaluate(iid, username)
+
+
+AUTO_OPEN = ("NEEDS_REVIEW", "ON_HOLD", "PENDING_APPROVAL", "POST_FAILED")
+HUMAN = ("Corrected invoice details", "Hold overridden", "Approved", "Rejected", "Asked the local AI to read it again")
+
+
+def tidy_up(username="system", limit=2):
+    """Fixes earlier mistakes by itself, a few invoices per worker cycle, each file once:
+    a PO or GRN that went in as a bill moves to PO & GRN, and a bill the built-in reader left with problems
+    is read again by the local AI (when installed). Invoices a person corrected, released, approved,
+    rejected or posted are never touched."""
+    from . import local_ai
+    rows = db.rows(f"""SELECT * FROM invoices i WHERE status IN ({','.join('?' * len(AUTO_OPEN))})
+                       AND NOT EXISTS (SELECT 1 FROM auto_checked a WHERE a.file_hash = i.file_hash)
+                       AND NOT EXISTS (SELECT 1 FROM audit_log l WHERE l.invoice_id = i.id
+                                       AND l.action IN ({','.join('?' * len(HUMAN))}))
+                       ORDER BY id LIMIT ?""", AUTO_OPEN + HUMAN + (limit,))
+    done = 0
+    for inv in rows:
+        with _proc_lock:
+            if inv["id"] in _reading:
+                continue
+            _reading.add(inv["id"])
+            db.execute("INSERT OR IGNORE INTO auto_checked(file_hash, ts) VALUES (?,?)", (inv["file_hash"], db.now()))
+        try:
+            moved = _file_elsewhere(inv, username)
+        finally:
+            _reading.discard(inv["id"])
+        if moved:
+            done += 1
+            continue
+        if inv["status"] == "NEEDS_REVIEW" and inv["extraction_method"] == "Offline" and local_ai.status()[0]:
+            db.execute("UPDATE invoices SET status='RECEIVED' WHERE id=? AND status='NEEDS_REVIEW'", (inv["id"],))
+            db.audit(username, inv["id"], "Read again automatically",
+                     "The built-in reader left problems; the local AI reads it again")
+            process(inv["id"], username)
+            done += 1
+    return done
 
 
 def _file_elsewhere(inv, username):

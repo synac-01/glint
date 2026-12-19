@@ -17,6 +17,8 @@ def _cycle():
     for r in db.rows("SELECT id FROM invoices WHERE status='RECEIVED' ORDER BY id"):
         state["busy"] = True
         workflow.process(r["id"])
+    state["busy"] = True
+    workflow.tidy_up()                  # earlier mistakes: misfiled POs/GRNs, readings with problems
     state["busy"] = False
 
 

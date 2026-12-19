@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
 CREATE INDEX IF NOT EXISTS ix_audit_inv ON audit_log(invoice_id);
 
 CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER);
+CREATE TABLE IF NOT EXISTS auto_checked (file_hash TEXT PRIMARY KEY, ts TEXT);
 """
 
 

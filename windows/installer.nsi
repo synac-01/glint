@@ -2,7 +2,7 @@
 Unicode true
 !include "MUI2.nsh"
 !define APP "Glint InvoiceDesk"
-!define VERSION "1.6.1"
+!define VERSION "1.6.2"
 !define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\GlintInvoiceDesk"
 
 Name "${APP}"
@@ -12,7 +12,7 @@ InstallDirRegKey HKLM "${UNINST}" "InstallLocation"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 BrandingText "Glint Cosmetics Pvt Ltd"
-VIProductVersion "1.6.1.0"
+VIProductVersion "1.6.2.0"
 VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "CompanyName" "Glint Cosmetics Pvt Ltd"
 VIAddVersionKey "FileDescription" "${APP} Setup"

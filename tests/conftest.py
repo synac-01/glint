@@ -32,6 +32,8 @@ os.environ["INVOICE_APP_CONFIG"] = str(TMP / "config.ini")
 
 import mock_tally  # noqa: E402
 
+from app import worker as _worker
+_worker.start = lambda interval=20: None   # tests run each step themselves; no background worker racing them
 from app import auth, db, erp_import, workflow  # noqa: E402
 
 SAMPLES = ROOT / "sample_data"
@@ -69,7 +71,7 @@ def clean():
     """Every test starts with an empty database and an empty fake Tally."""
     with db.tx() as c:
         for t in ("invoice_lines", "debit_notes", "invoices", "po_lines", "grn_lines", "audit_log", "users",
-                  "vendor_map", "item_map", "counters"):
+                  "vendor_map", "item_map", "counters", "auto_checked"):
             c.execute(f"DELETE FROM {t}")
     mock_tally.VOUCHERS.clear()
     auth._fails.clear()

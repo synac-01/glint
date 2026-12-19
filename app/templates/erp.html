@@ -12,7 +12,7 @@
 <p class="small muted">Excel or CSV exports, or the PO and GRN PDFs/scans themselves (read by the built-in OCR, or by AI if a key is set; file names containing "GRN" are treated as GRNs). Waiting invoices are re-checked automatically after every import.</p></div>
 <div class="panel"><h2>Automatic import</h2>
 <p>Save POs and GRNs (Excel, CSV, PDF or scans) into:</p><pre>{{ folder }}</pre>
-<p class="small muted">File names must contain <b>po</b> or <b>grn</b> (e.g. <code>PO of Top Seal 1381.pdf</code>, <code>grn_today.csv</code>). The app checks every 20 seconds, moves done files into <i>processed</i> and bad files into <i>failed</i> (with a note explaining why). Re-importing the same PO or GRN number replaces it, so full daily exports are fine.</p>
+<p class="small muted">Any file name works: each file is sorted by what is printed on it (purchase order, goods receipt, or bill). Bills dropped here go to Invoices. The app checks every 20 seconds, moves done files into <i>processed</i> and bad files into <i>failed</i> (with a note explaining why). Re-importing the same PO or GRN number replaces it, so full daily exports are fine.</p>
 <p class="small">Templates with the expected columns: <code>sample_data/po_template.xlsx</code>, <code>sample_data/grn_template.xlsx</code>.</p></div>
 </div>
 <form class="row panel" method="get"><input name="q" type="search" aria-label="Search POs" value="{{ q }}" placeholder="Search PO number or vendor" style="width:320px"><button>Search</button></form>

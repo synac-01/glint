@@ -98,7 +98,7 @@ def status():
         return False, str(e)
 
 
-def _images(path: Path, max_pages=3, max_side=1600):
+def _images(path: Path, max_pages=3, max_side=2200):   # small print (item codes) stays readable
     """The document as JPEG pages (base64): PDFs rendered at 200 dpi, photos turned upright."""
     from PIL import Image, ImageOps
     data = path.read_bytes()

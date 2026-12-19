@@ -234,8 +234,35 @@ def problems(d: dict) -> list:
     return out
 
 
+def _combine(best: dict, other: dict) -> list:
+    """Fills what the kept reading got wrong or left out from the other reading; returns what was taken."""
+    from .gst import gstin_checksum_ok
+    took = []
+    ok = lambda g: bool(g) and gstin_checksum_ok(g) and g != config.company_gstin()  # noqa: E731
+    if not ok(best.get("vendor_gstin")) and ok(other.get("vendor_gstin")):
+        best["vendor_gstin"] = other["vendor_gstin"]
+        took.append("supplier GSTIN")
+    for k, label in (("po_number", "PO number"), ("invoice_no", "bill number"), ("invoice_date", "bill date"),
+                     ("vendor_name", "supplier name")):
+        if not best.get(k) and other.get(k):
+            best[k] = other[k]
+            took.append(label)
+    mine, theirs = best.get("lines") or [], other.get("lines") or []
+    if len(mine) == len(theirs):
+        n = 0
+        for a, b in zip(mine, theirs):
+            if not a.get("item_code") and b.get("item_code") and abs((a["qty"] or 0) - (b["qty"] or 0)) < 0.01:
+                a["item_code"] = b["item_code"]
+                n += 1
+        if n:
+            took.append("item codes")
+    return took
+
+
 def extract(path: Path, local=False):
-    """Returns (data, method, notes). local=True: read with the local AI straight away (the 'read again' button)."""
+    """Returns (data, method, notes). local=True: the local AI reads it now (the 'read again' button).
+    Either way the better of the built-in and the AI reading is kept, and blanks are filled from the other,
+    so asking the AI can never make a reading worse."""
     errors = []
     if _ai_on() and not local:
         try:
@@ -245,30 +272,39 @@ def extract(path: Path, local=False):
             errors.append(f"AI reading failed ({e}); used offline reading instead.")
     from .offline_reader import read_invoice
     from . import local_ai
-    best, method, notes = None, "Offline", ""
-    if not local:
-        raw = read_invoice(path)               # a file that isn't a PDF/image stops here, as before
-        best, notes = _clean(raw), raw["confidence_notes"]
-    issues = problems(best) if best else ["not read yet"]
-    if issues and (local or local_ai.enabled()):
+    raw = read_invoice(path)                   # a file that isn't a PDF/image stops here, as before
+    best, method, notes = _clean(raw), "Offline", raw["confidence_notes"]
+    issues = problems(best)
+    if issues or local:
+        if not (local or local_ai.enabled()):
+            return best, method, " ".join(errors + [notes]).strip()
         try:
-            d = _clean(local_ai.read(path, INVOICE_SCHEMA, PROMPT))
-            if best is None or len(problems(d)) < len(issues):
-                left = problems(d)
-                best, method = d, "Local AI"
-                notes = " ".join(filter(None, [d["confidence_notes"],
-                                               "Still to check: " + "; ".join(left) + "." if left else ""]))
-                if issues != ["not read yet"]:
-                    notes = f"The built-in reader had problems ({'; '.join(issues)}); read again by the local AI. " + notes
-            elif local:
-                errors.append("The local AI's reading was not better, so the earlier one is kept.")
+            ai = _clean(local_ai.read(path, INVOICE_SCHEMA, PROMPT))
         except local_ai.LocalAIError as e:
             if local:
                 raise
             if "not running" not in str(e):     # not installed is normal; anything else is worth a note
                 errors.append(f"Local AI could not help ({e}).")
-    if best is None:
-        raise RuntimeError("No reading available")
+            return best, method, " ".join(errors + [notes]).strip()
+        ai_issues = problems(ai)
+        if len(ai_issues) < len(issues):
+            took = _combine(ai, best)
+            best, method = ai, "Local AI"
+            notes = " ".join(filter(None, [
+                f"The built-in reader had problems ({'; '.join(issues)}); read again by the local AI." if issues else
+                "Read again by the local AI.",
+                ai["confidence_notes"],
+                f"Taken from the built-in reading: {', '.join(took)}." if took else "",
+                "Still to check: " + "; ".join(problems(best)) + "." if problems(best) else ""]))
+        else:
+            took = _combine(best, ai)
+            notes = " ".join(filter(None, [
+                notes,
+                "The local AI also read it, but its reading had more problems "
+                f"({'; '.join(ai_issues) or 'none'}), so the built-in reading is kept." if local else "",
+                f"Taken from the local AI's reading: {', '.join(took)}." if took else ""]))
+            if took:
+                method = "Offline + local AI"
     return best, method, " ".join(errors + [notes]).strip()
 
 

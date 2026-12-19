@@ -97,7 +97,8 @@ def extract(iid, username="system", local=False):
     save_fields(iid, data, lines, "system")
     db.execute("UPDATE invoices SET extraction_method=?, extraction_notes=?, raw_json=?, updated_at=? WHERE id=?",
                (method, notes, json.dumps(data | {"lines": lines}), db.now(), iid))
-    db.audit(username, iid, {"AI": "Read by AI", "Local AI": "Read by the local AI on this server"}.get(
+    db.audit(username, iid, {"AI": "Read by AI", "Local AI": "Read by the local AI on this server",
+                             "Offline + local AI": "Read by the built-in reader, gaps filled by the local AI"}.get(
         method, "Read by offline reader"), notes or "All fields read")
 
 

@@ -174,7 +174,8 @@ def test_read_again_button_hands_the_bill_to_the_worker(ollama, monkeypatch, erp
     assert iid in workflow.LOCAL_AI_ASKED and workflow.get(iid)[0]["status"] == "RECEIVED"
     workflow.process(iid)                                                     # what the worker does next
     inv = workflow.get(iid)[0]
-    assert inv["extraction_method"] == "Local AI" and len(o.requests) == 1 and iid not in workflow.LOCAL_AI_ASKED
+    assert len(o.requests) == 1 and iid not in workflow.LOCAL_AI_ASKED                # the AI was asked
+    assert inv["status"] != "RECEIVED" and inv["vendor_gstin"] == "27AAQFS7310B1Z9"   # and nothing got worse
 
 
 def test_button_hidden_and_settings_say_so_when_not_installed(monkeypatch, erp):
@@ -223,3 +224,29 @@ def test_context_file_updates_itself_unless_someone_edited_it(monkeypatch, tmp_p
     assert local_ai.context_file().read_bytes() == b"# Glint's own notes about a new supplier\n"  # kept
     assert "PURCHASE ORDER" in local_ai.CONTEXT_DEFAULT.read_text() and "Never use the PO number" in \
         local_ai.CONTEXT_DEFAULT.read_text()
+
+
+def test_asking_the_ai_never_makes_a_good_reading_worse(ollama, monkeypatch):
+    """Munani on the server: the built-in reading was right; the AI swapped GSTIN letters, lost the PO number
+    and the item codes. Pressing the AI button must keep the good reading."""
+    worse = dict(GOOD, vendor_gstin="27AFRBM3737E1Z2", po_number="", total=1170,
+                 lines=[dict(GOOD["lines"][0], item_code="")])
+    ollama(worse)
+    offline(monkeypatch, GOOD)
+    d, method, notes = extraction.extract(PDF, local=True)
+    assert d["vendor_gstin"] == GOOD["vendor_gstin"] and d["po_number"] == "PO/1" and d["total"] == 1180
+    assert d["lines"][0]["item_code"] == "BOTTLE-600ML-0172"
+    assert "built-in reading is kept" in notes
+
+
+def test_the_better_reading_borrows_what_it_missed_from_the_other(ollama, monkeypatch):
+    """The AI reads the numbers right but misses the PO number and swaps GSTIN letters; the built-in reading
+    has those right but no lines. Kept: the AI's lines and totals, the built-in GSTIN and PO number."""
+    ai = dict(GOOD, vendor_gstin="27AFRBM3737E1Z2", po_number="")
+    builtin = dict(BAD, vendor_gstin="27AAQFS7310B1Z9", po_number="PO/PM/26-27/0593")
+    ollama(ai)
+    offline(monkeypatch, builtin)
+    d, method, notes = extraction.extract(PDF)
+    assert method == "Local AI" and len(d["lines"]) == 1 and d["total"] == 1180
+    assert d["vendor_gstin"] == "27AAQFS7310B1Z9" and d["po_number"] == "PO/PM/26-27/0593"
+    assert "Taken from the built-in reading: supplier GSTIN, PO number" in notes

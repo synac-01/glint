@@ -13,7 +13,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from . import (auth, config, db, erp_import, extraction, gst, local_ai, money, reports, tally, tally_setup, worker,
                workflow)
 
-APP_VERSION = "1.6.2"
+APP_VERSION = "1.6.3"
 
 HERE = Path(__file__).parent
 
@@ -317,25 +317,22 @@ async def wrong_method(request: Request, exc):
 def invoice_reextract(request: Request, iid: int, local: str = Form("")):
     u = require(request)
     if local:
-        # minutes on a server without a graphics card: the background worker reads it, the page doesn't wait
         ok, why = local_ai.status()
         if not ok:
             return go(f"/invoice/{iid}", f"The local AI can't read it: {why}", err=True)
-        with db.tx() as c:
-            n = c.execute("UPDATE invoices SET status='RECEIVED' WHERE id=? AND status NOT IN ('APPROVED','POSTED')",
-                          (iid,)).rowcount
-        if not n:
-            return go(f"/invoice/{iid}", "Approved and posted invoices are not read again", err=True)
+    # the background worker reads it (minutes for the local AI), so the page never waits
+    with db.tx() as c:
+        n = c.execute("UPDATE invoices SET status='RECEIVED' WHERE id=? AND status NOT IN ('APPROVED','POSTED')",
+                      (iid,)).rowcount
+    if not n:
+        return go(f"/invoice/{iid}", "Approved and posted invoices are not read again", err=True)
+    if local:
         workflow.LOCAL_AI_ASKED.add(iid)
         db.audit(u["username"], iid, "Asked the local AI to read it again", "")
-        worker.wake.set()
-        return go(f"/invoice/{iid}", "The local AI is reading this bill. It takes a minute or two; this page "
-                                     "shows the new reading when you open it again.")
-    db.execute("UPDATE invoices SET status='RECEIVED' WHERE id=? AND status NOT IN ('APPROVED','POSTED')", (iid,))
-    st = workflow.process(iid, u["username"])
-    if st == "MOVED":
-        return go("/erp", "That file is a PO or GRN, so it was moved to PO & GRN")
-    return go(f"/invoice/{iid}", f"Read again: {STATUS_LABEL.get(st, st)}")
+    worker.wake.set()
+    return go(f"/invoice/{iid}", ("The local AI is reading this bill. It takes a minute or two; " if local else
+                                  "Reading the bill again. ") + "Open the page again shortly to see the new reading."
+              + " The better of the old and new readings is kept.")
 
 
 @app.post("/invoice/{iid}/approve")

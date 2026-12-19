@@ -89,6 +89,22 @@ if (-not (Test-Admin)) {
     exit 1
 }
 
+# A click inside a console window puts it in "Select" mode, which pauses this script (and the download)
+# until Esc is pressed. Switch that off for this window so a stray click over AnyDesk can't freeze it.
+try {
+    Add-Type -Namespace GlintLocalAI -Name Console -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int h);
+[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr h, out uint m);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint m);
+'@
+    $hIn = [GlintLocalAI.Console]::GetStdHandle(-10)
+    $mode = 0
+    if ([GlintLocalAI.Console]::GetConsoleMode($hIn, [ref]$mode)) {
+        # clear ENABLE_QUICK_EDIT_MODE (0x40), keep ENABLE_EXTENDED_FLAGS (0x80) so the change sticks
+        [void][GlintLocalAI.Console]::SetConsoleMode($hIn, (($mode -band (-bnot 0x40)) -bor 0x80))
+    }
+} catch { }
+
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Dirs = [ordered]@{
     Root      = $InstallDir

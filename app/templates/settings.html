@@ -56,7 +56,15 @@
   <p class="small muted">What the AI knows about Glint's bills is in <code>{{ local_ai_context }}</code>. Edit it with Notepad to teach it a new supplier's format.</p>
   <div class="row" style="margin-top:12px"><button class="primary">Save and check</button></div>
 </form>
-<div class="panel"><h2>Configuration file</h2>
+{% if user.role == 'admin' %}<form class="panel" method="post" action="/settings/clear-bills">
+  <h2>Clear all bills</h2>
+  <p class="small muted" style="margin-top:0">Removes every bill, PO, GRN and debit note from InvoiceDesk, so the same files can be
+    uploaded again, for a demo or a fresh start. Users, settings and Tally mapping stay. A copy of everything is saved first.
+    Nothing is removed from Tally: a bill already posted there is still caught as a duplicate unless you delete its voucher in Tally.</p>
+  <div class="fields"><div><label for="cc">Type CLEAR to confirm</label><input id="cc" name="confirm" autocomplete="off"></div></div>
+  <div class="row" style="margin-top:12px"><button class="danger">Clear all bills</button></div>
+</form>
+{% endif %}<div class="panel"><h2>Configuration file</h2>
 <div class="row">
   <form method="post" action="/settings/reload"><button>Reload config.ini</button></form>
 </div>

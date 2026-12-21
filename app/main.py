@@ -13,7 +13,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from . import (auth, config, db, erp_import, extraction, gst, local_ai, money, reports, tally, tally_setup, worker,
                workflow)
 
-APP_VERSION = "1.6.3"
+APP_VERSION = "1.6.4"
 
 HERE = Path(__file__).parent
 
@@ -668,6 +668,18 @@ def test_ai(request: Request):
         return go("/settings", f"AI connected ({config.get('ai', 'model')}): {r.content[0].text}")
     except Exception as e:
         return go("/settings", f"AI test failed: {e}", err=True)
+
+
+@app.post("/settings/clear-bills")
+def clear_bills(request: Request, confirm: str = Form("")):
+    u = require(request, "admin")
+    if confirm.strip().upper() != "CLEAR":
+        return go("/settings", "Nothing cleared: type CLEAR in the box to confirm", err=True)
+    workflow.LOCAL_AI_ASKED.clear()
+    backup = db.clear_bills()
+    db.audit(u["username"], None, "Cleared all bills, POs and GRNs", f"backup: {backup}")
+    return go("/settings", f"All bills, POs and GRNs cleared; the same files can be uploaded again. "
+                           f"A copy of everything before clearing is in {backup}")
 
 
 @app.post("/settings/reload")

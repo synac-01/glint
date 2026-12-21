@@ -194,3 +194,20 @@ def jload(s, default=None):
         return json.loads(s)
     except (ValueError, TypeError):
         return default if default is not None else []
+
+
+def clear_bills():
+    """Empties bills, POs and GRNs so the same files can be used again (a demo, a fresh start).
+    Users, settings, Tally mapping and debit-note numbering stay. Returns the backup file made first."""
+    from datetime import datetime
+    backup = DB_PATH.parent / "backups" / f"before_clear_{datetime.now():%Y%m%d_%H%M%S}.db"
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    with tx() as c:
+        dst = sqlite3.connect(backup)
+        c.commit()
+        c.backup(dst)                       # a full copy first, so nothing is ever lost
+        dst.close()
+        for t in ("debit_notes", "invoice_lines", "invoices", "po_lines", "grn_lines", "auto_checked"):
+            c.execute(f"DELETE FROM {t}")   # nosec B608: fixed table names
+        c.execute("DELETE FROM audit_log WHERE invoice_id IS NOT NULL")
+    return backup

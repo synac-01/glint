@@ -78,3 +78,36 @@ def test_dashboard_says_everything_goes_in_one_place(erp):
     from test_web_security import client, make_user
     make_user("boss", "admin")
     assert "Drop bills, POs and GRNs here" in client("boss").get("/").text
+
+
+def test_clear_all_bills_lets_the_same_files_be_used_again(erp):
+    """For a demo: clear, then the same bill uploads as new. Users and mapping stay; a backup is made first.
+    Only an admin who typed CLEAR can do it."""
+    from test_web_security import client, make_user
+    make_user("boss", "admin")
+    make_user("clerk", "accounts")
+    first = add_invoice("Invoice_B_ShreeGanesh_clean.pdf")
+    db.execute("INSERT OR REPLACE INTO vendor_map(vendor_gstin, vendor_name, tally_ledger) VALUES ('X','X','Y')")
+    maps = db.row("SELECT COUNT(*) n FROM vendor_map")["n"]
+    assert client("clerk").post("/settings/clear-bills", data={"confirm": "CLEAR"},
+                                follow_redirects=False).status_code in (303, 403)
+    assert db.row("SELECT COUNT(*) n FROM invoices")["n"] == 1                 # not an admin: nothing cleared
+    client("boss").post("/settings/clear-bills", data={"confirm": "yes"}, follow_redirects=False)
+    assert db.row("SELECT COUNT(*) n FROM invoices")["n"] == 1                 # not typed CLEAR: nothing cleared
+    r = client("boss").post("/settings/clear-bills", data={"confirm": "clear"}, follow_redirects=False)
+    assert r.status_code == 303 and db.row("SELECT COUNT(*) n FROM invoices")["n"] == 0
+    assert db.row("SELECT COUNT(*) n FROM po_lines")["n"] == 0 and db.row("SELECT COUNT(*) n FROM grn_lines")["n"] == 0
+    assert db.row("SELECT 1 FROM users WHERE username='boss'") and db.row("SELECT COUNT(*) n FROM vendor_map")["n"] == maps
+    backups = list((db.DB_PATH.parent / "backups").glob("before_clear_*.db"))
+    assert backups and __import__("sqlite3").connect(backups[-1]).execute("SELECT COUNT(*) FROM invoices").fetchone()[0] == 1
+    again = add_invoice("Invoice_B_ShreeGanesh_clean.pdf")                    # same file: a new bill, not a duplicate
+    inv = workflow.get(again)[0]
+    assert inv["status"] not in ("RECEIVED", "DUPLICATE") and first
+
+
+def test_only_an_admin_sees_the_clear_button(erp):
+    from test_web_security import client, make_user
+    make_user("boss", "admin")
+    assert "Clear all bills" in client("boss").get("/settings").text
+    make_user("clerk", "accounts")
+    assert "Clear all bills" not in client("clerk").get("/settings", follow_redirects=True).text

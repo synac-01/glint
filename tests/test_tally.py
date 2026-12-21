@@ -2,10 +2,10 @@
 import random
 from xml.etree import ElementTree as ET
 
-from conftest import TALLY, add_invoice
+from conftest import SAMPLES, TALLY, add_invoice
 
 import mock_tally
-from app import db, tally, workflow
+from app import db, erp_import, tally, workflow
 
 
 def _balance(xml):
@@ -101,3 +101,24 @@ def test_discount_line_sends_effective_rate():
               "discount": 100, "taxable": 900, "gst_rate": 18}]
     xml, _, _ = tally.build_purchase(inv, lines)
     assert "<RATE>9.0000/Nos</RATE>" in xml and _balance(xml) == 0
+
+
+def test_demo_rehearsal_clear_and_reuse_the_same_bill(erp):
+    """Recording a demo twice with the same bill: clear the app, upload again, approve, post.
+    While the first voucher is still in Tally it is never posted twice; once deleted in Tally it posts again."""
+    def run():
+        for f in ("po_template.xlsx", "grn_template.xlsx"):                 # dropped in again with the bill
+            erp_import.import_file(f, (SAMPLES / f).read_bytes())
+        iid = _approve_ready("Invoice_B_ShreeGanesh_clean.pdf")      # same file every time: never a duplicate in the app
+        workflow.approve(iid, "approver1")
+        return workflow.get(iid)[0]
+
+    first = run()
+    assert first["status"] == "POSTED" and len(mock_tally.VOUCHERS) == 1
+    db.clear_bills()
+    second = run()                                                    # old voucher still in Tally
+    assert second["tally_status"].startswith("Already in Tally") and len(mock_tally.VOUCHERS) == 1
+    mock_tally.VOUCHERS.clear()                                       # deleted in Tally (Alt+D in the Demo company)
+    db.clear_bills()
+    third = run()
+    assert third["status"] == "POSTED" and not third["tally_status"].startswith("Already") and len(mock_tally.VOUCHERS) == 1

@@ -51,6 +51,8 @@ cpu_threads = 4
 keep_alive = 10m
 
 [tally]
+; Stock location for item lines. Blank = Tally's "Main Location" (or the company's first godown)
+godown =
 ; TallyPrime must be open with the company loaded, and
 ; F1 > Settings > Connectivity > "TallyPrime acts as" = Both / Server, port 9000.
 host = localhost

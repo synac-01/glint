@@ -303,6 +303,24 @@ def _ledger_entry(name, amount, deemed_positive, party=False, bill_ref=None):
             f"<AMOUNT>{amt(amount)}</AMOUNT>{bill}</LEDGERENTRIES.LIST>")
 
 
+def godown():
+    """The stock location for item lines. A typed voucher gets it from Tally's defaults; an imported one must say it,
+    or Tally keeps the voucher aside ('Godown name in Item Allocations is missing/invalid', Glint, 21 Dec).
+    Settings value if any, else Tally's built-in 'Main Location', else the company's first godown."""
+    chosen = config.get("tally", "godown", "").strip()
+    if chosen:
+        return chosen
+    if "godowns" not in _cache or time.time() - _cache.get("gt", 0) > 300:
+        try:
+            names = [g.get("NAME") or g.findtext("NAME") or "" for g in _collection("Godown", "Name").iter("GODOWN")]
+        except TallyError:
+            names = []
+        _cache.update(godowns=[n for n in names if n], gt=time.time())
+    names = _cache["godowns"]
+    # shortcut: the first godown when Main Location was renamed; set [tally] godown in config.ini if that is the wrong one
+    return "Main Location" if "Main Location" in names or not names else names[0]
+
+
 def _inv_entry(item, uom, qty, rate, amount, ledger, deemed_positive, note=""):
     q = f"{float(qty):g} {uom}".strip()
     # note (e.g. packing "96 PCS x 177 BOX") appears under the item on the Tally invoice
@@ -312,6 +330,9 @@ def _inv_entry(item, uom, qty, rate, amount, ledger, deemed_positive, note=""):
             f"<ISDEEMEDPOSITIVE>{'Yes' if deemed_positive else 'No'}</ISDEEMEDPOSITIVE>"
             f"<RATE>{float(rate):.4f}/{e(uom)}</RATE><AMOUNT>{amt(amount)}</AMOUNT>"
             f"<ACTUALQTY> {e(q)}</ACTUALQTY><BILLEDQTY> {e(q)}</BILLEDQTY>"
+            f"<BATCHALLOCATIONS.LIST><GODOWNNAME>{e(godown())}</GODOWNNAME><BATCHNAME>Primary Batch</BATCHNAME>"
+            f"<AMOUNT>{amt(amount)}</AMOUNT><ACTUALQTY> {e(q)}</ACTUALQTY><BILLEDQTY> {e(q)}</BILLEDQTY>"
+            f"</BATCHALLOCATIONS.LIST>"
             f"<ACCOUNTINGALLOCATIONS.LIST><LEDGERNAME>{e(ledger)}</LEDGERNAME>"
             f"<ISDEEMEDPOSITIVE>{'Yes' if deemed_positive else 'No'}</ISDEEMEDPOSITIVE>"
             f"<AMOUNT>{amt(amount)}</AMOUNT></ACCOUNTINGALLOCATIONS.LIST></ALLINVENTORYENTRIES.LIST>")
@@ -500,9 +521,10 @@ _COUNTS = {"CREATED", "ALTERED", "DELETED", "LASTVCHID", "LASTMID", "COMBINED", 
 def _reply_detail(root):
     """Everything in Tally's import reply except the zero counters: that is where its reason sits."""
     out = []
+    skip = {id(x) for c in root.iter("CMPINFO") for x in c.iter()}   # company statistics, not a reason
     for el in root.iter():
         t = (el.text or "").strip()
-        if t and el.tag.upper() not in _COUNTS:
+        if t and id(el) not in skip and el.tag.upper() not in _COUNTS and not el.tag.upper().startswith("LAST"):
             out.append(f"{el.tag.title()}: {t}")
     return "; ".join(dict.fromkeys(out))[:1500]
 
@@ -523,8 +545,9 @@ def import_voucher(xml):
                              f"company name under Settings) and post again.")
         why = line_err or _reply_detail(root)
         if exceptions and not errors:
-            raise TallyError(f"Tally did not enter the voucher and kept it aside as an exception. Tally's reason: "
-                             f"{why or 'none given'}. Fix that in Tally (or in Tally mapping) and post again.")
+            raise TallyError(f"Tally did not enter the voucher and kept it aside as an exception ({why or 'no detail'}). "
+                             f"See the reason in TallyPrime: O: Import > Exceptions. Fix it there or in Tally mapping, "
+                             f"then post again.")
         raise TallyError(f"Tally rejected the voucher: {why or txt[:400]}")
     return root.findtext(".//LASTVCHID") or "", txt
 

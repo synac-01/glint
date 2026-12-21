@@ -28,6 +28,7 @@ VOUCHERS = []  # dicts
 HISTORY = []   # purchase entries "typed in by Glint" before InvoiceDesk: [{"type", "ledgers"}]
 VTYPES = {"Purchase": "Purchase", "PURCHASE GST": "Purchase", "Debit Note": "Debit Note", "Payment": "Payment"}
 COMPANY = "Glint Cosmetics Pvt Ltd"
+GODOWNS = ["Main Location"]   # Glint's Tally sets aside item lines without a valid godown
 QUIRKS = set()   # "empty_voucher": lookups also return an empty <VOUCHER/> (seen on Glint's server); "lose": say created, keep nothing
 GROUPS = {}    # ledger name -> group, where the name alone would put it in the wrong group
 
@@ -84,6 +85,8 @@ class H(BaseHTTPRequestHandler):
                 body = "".join(ledger_xml(n, g) for n, g in LEDGERS.items())
             elif ctype == "VoucherType":
                 body = "".join(f'<VOUCHERTYPE NAME="{escape(n)}"><PARENT>{p}</PARENT></VOUCHERTYPE>' for n, p in VTYPES.items())
+            elif ctype == "Godown":
+                body = "".join(f'<GODOWN NAME="{escape(g)}"/>' for g in GODOWNS)
             elif ctype == "StockItem":
                 body = "".join(f'<STOCKITEM NAME="{escape(n, {chr(34): "&quot;"})}"><BASEUNITS>{u}</BASEUNITS></STOCKITEM>' for n, u in ITEMS.items())
             elif ctype == "Voucher" and "IsCancelled" in (root.findtext(".//SYSTEM") or ""):   # history read
@@ -145,7 +148,11 @@ class H(BaseHTTPRequestHandler):
         mid = len(VOUCHERS) + 1001
         vtype = v.findtext("VOUCHERTYPENAME")
         no = v.findtext("VOUCHERNUMBER") or f"{'PUR' if vtype == 'Purchase' else 'DN'}/{sum(1 for x in VOUCHERS if x['type'] == vtype) + 1}"
-        if "exception" in QUIRKS:      # TallyPrime keeps a voucher aside, as on Glint's server on 21 Dec
+        bad = [b.findtext("GODOWNNAME") for b in v.iter("BATCHALLOCATIONS.LIST")]
+        if any(True for _ in v.iter("ALLINVENTORYENTRIES.LIST")) and (not bad or any(g not in GODOWNS for g in bad)):
+            QUIRKS.add("_godown")
+        if "exception" in QUIRKS or "_godown" in QUIRKS:
+            QUIRKS.discard("_godown")      # TallyPrime keeps a voucher aside, as on Glint's server on 21 Dec
             return reply(self, "<ENVELOPE><HEADER><VERSION>1</VERSION><STATUS>1</STATUS></HEADER><BODY><DATA><IMPORTRESULT>"
                                "<CREATED>0</CREATED><ALTERED>0</ALTERED><ERRORS>0</ERRORS><EXCEPTIONS>1</EXCEPTIONS>"
                                "<VCHNUMBER>26-27/1463</VCHNUMBER><DESC>Godown not specified for SHRINK- 285 x 440MM</DESC>"

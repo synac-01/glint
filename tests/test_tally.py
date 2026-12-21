@@ -160,5 +160,21 @@ def test_a_voucher_tally_keeps_aside_shows_tallys_own_reason(erp):
     workflow.approve(iid, "approver1")
     inv = workflow.get(iid)[0]
     assert inv["status"] == "POST_FAILED"
-    assert "kept it aside as an exception" in inv["tally_status"] and "Godown not specified" in inv["tally_status"]
+    assert "kept it aside as an exception" in inv["tally_status"] and "O: Import > Exceptions" in inv["tally_status"]
     assert "Created" not in inv["tally_status"] and "<" not in inv["tally_status"]
+
+
+def test_item_lines_carry_a_godown_so_tally_does_not_set_the_voucher_aside(erp):
+    """21 Dec, Glint: 'Godown name in Item Allocations is missing/invalid'. Every item line now names a godown."""
+    iid = _approve_ready("Invoice_B_ShreeGanesh_clean.pdf")
+    workflow.approve(iid, "approver1")
+    assert workflow.get(iid)[0]["status"] == "POSTED" and len(mock_tally.VOUCHERS) == 1
+
+
+def test_a_renamed_main_location_uses_the_companys_own_godown(erp):
+    mock_tally.GODOWNS[:] = ["Turbhe Stores"]
+    tally._cache.pop("godowns", None)
+    iid = _approve_ready("Invoice_B_ShreeGanesh_clean.pdf")
+    workflow.approve(iid, "approver1")
+    assert workflow.get(iid)[0]["status"] == "POSTED"
+    tally._cache.pop("godowns", None)

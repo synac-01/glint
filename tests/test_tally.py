@@ -122,3 +122,32 @@ def test_demo_rehearsal_clear_and_reuse_the_same_bill(erp):
     db.clear_bills()
     third = run()
     assert third["status"] == "POSTED" and not third["tally_status"].startswith("Already") and len(mock_tally.VOUCHERS) == 1
+
+
+def test_an_empty_reply_from_tally_is_not_taken_as_already_posted(erp):
+    """Glint's server, 21 Dec: Tally's lookup sent back an empty <VOUCHER/>. The bill was marked 'already in Tally',
+    never sent, and the page said Posted. Now it is posted and found in Tally."""
+    mock_tally.QUIRKS.add("empty_voucher")
+    iid = _approve_ready("Invoice_B_ShreeGanesh_clean.pdf")
+    workflow.approve(iid, "approver1")
+    inv = workflow.get(iid)[0]
+    assert inv["status"] == "POSTED" and not inv["tally_status"].startswith("Already")
+    assert len(mock_tally.VOUCHERS) == 1 and inv["tally_voucher_no"] == mock_tally.VOUCHERS[0]["no"]
+
+
+def test_a_voucher_tally_says_it_made_but_cannot_be_found_is_a_failed_post(erp):
+    """Never show Posted unless the voucher can be read back from Tally."""
+    mock_tally.QUIRKS.add("lose")
+    iid = _approve_ready("Invoice_B_ShreeGanesh_clean.pdf")
+    workflow.approve(iid, "approver1")
+    inv = workflow.get(iid)[0]
+    assert inv["status"] == "POST_FAILED" and "can't be found" in inv["tally_status"]
+    mock_tally.QUIRKS.clear()
+    assert workflow.post(iid, "approver1") is True                 # retry once Tally behaves
+    assert workflow.get(iid)[0]["status"] == "POSTED" and len(mock_tally.VOUCHERS) == 1
+
+
+def test_duplicate_check_reads_the_whole_financial_year():
+    assert tally._year("20261204") == ("20250401", "20270331")
+    assert tally._year("20270115") == ("20250401", "20270331")
+    assert tally._year("20260401") == ("20250401", "20270331")

@@ -28,6 +28,7 @@ VOUCHERS = []  # dicts
 HISTORY = []   # purchase entries "typed in by Glint" before InvoiceDesk: [{"type", "ledgers"}]
 VTYPES = {"Purchase": "Purchase", "PURCHASE GST": "Purchase", "Debit Note": "Debit Note", "Payment": "Payment"}
 COMPANY = "Glint Cosmetics Pvt Ltd"
+QUIRKS = set()   # "empty_voucher": lookups also return an empty <VOUCHER/> (seen on Glint's server); "lose": say created, keep nothing
 GROUPS = {}    # ledger name -> group, where the name alone would put it in the wrong group
 
 
@@ -35,10 +36,10 @@ def ledger_xml(n, g):
     """Like a real company: group, GST duty head and rate on tax ledgers."""
     import re as _re
     low = n.lower()
-    if g:
-        grp, duty, rate = "Sundry Creditors", "", ""
-    elif n in GROUPS:
+    if n in GROUPS:
         grp, duty, rate = GROUPS[n], "", ""
+    elif g:
+        grp, duty, rate = "Sundry Creditors", "", ""
     elif "cgst" in low or "sgst" in low or "igst" in low:
         grp = "Duties & Taxes"
         duty = "Central Tax" if "cgst" in low else "State Tax" if "sgst" in low else "Integrated Tax"
@@ -104,6 +105,8 @@ class H(BaseHTTPRequestHandler):
                     hits = [v for v in VOUCHERS + HISTORY if same(v["type"]) and v.get("party") == p
                             and r in (v.get("ref"), v.get("no"))]
                 body = "".join(f"<VOUCHER><VOUCHERNUMBER>{v['no']}</VOUCHERNUMBER><MASTERID>{v.get('mid', 9000)}</MASTERID></VOUCHER>" for v in hits)
+                if "empty_voucher" in QUIRKS:
+                    body = "<VOUCHER></VOUCHER>" + body
             return reply(self, f"<ENVELOPE><COLLECTION>{body}</COLLECTION></ENVELOPE>")
 
         # Import: masters (supplier ledgers) or vouchers
@@ -142,6 +145,8 @@ class H(BaseHTTPRequestHandler):
         mid = len(VOUCHERS) + 1001
         vtype = v.findtext("VOUCHERTYPENAME")
         no = v.findtext("VOUCHERNUMBER") or f"{'PUR' if vtype == 'Purchase' else 'DN'}/{sum(1 for x in VOUCHERS if x['type'] == vtype) + 1}"
+        if "lose" in QUIRKS:
+            return reply(self, f"<RESPONSE><CREATED>1</CREATED><ERRORS>0</ERRORS><LASTVCHID>{mid}</LASTVCHID></RESPONSE>")
         VOUCHERS.append({"mid": mid, "no": no, "type": vtype, "party": v.findtext("PARTYLEDGERNAME"), "ref": v.findtext("REFERENCE"),
                          "ledgers": [x.text for x in v.iter("LEDGERNAME") if x.text]})
         (OUT / f"{mid}_{no.replace('/', '-')}.xml").write_text(xml.replace("><", ">\n<"), encoding="utf-8")

@@ -74,6 +74,7 @@ def clean():
                   "vendor_map", "item_map", "counters", "auto_checked"):
             c.execute(f"DELETE FROM {t}")
     mock_tally.VOUCHERS.clear()
+    mock_tally.QUIRKS.clear()
     auth._fails.clear()
     TALLY.start()
     from app import config, tally

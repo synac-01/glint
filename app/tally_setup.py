@@ -106,8 +106,12 @@ _NOT_FREIGHT = r"x{3}|outward|payable|output|sales?\b|income|\burd\b"
 
 def _freight_ok(n, ledgers):
     """Freight on a purchase goes to an expense or purchase ledger - never sales, income, a supplier or a placeholder."""
-    g = ledgers.get(n, {}).get("group", "")
-    return not re.search(_NOT_FREIGHT, n, re.I) and not re.search(r"income|sales|creditor|debtor|duties", g, re.I)
+    L = ledgers.get(n, {})
+    g = f'{L.get("group", "")} {L.get("parent", "")}'
+    # a ledger with its own GSTIN is a party (a transporter like "JIVANJYOTI TRANSPORT CO.(GST)"), not an expense head,
+    # even when Tally files it under a custom group whose name doesn't say "creditor"
+    return (not re.search(_NOT_FREIGHT, n, re.I) and not re.search(r"income|sales|creditor|debtor|duties|supplier|transporter",
+            g, re.I) and not L.get("gstin"))
 
 
 def _old_tax(name):

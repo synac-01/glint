@@ -85,12 +85,14 @@ def ledger_name(pattern_key, rate, interstate=False):
 _cache = {"t": 0, "ledgers": None, "items": None}
 
 
-def _collection(coll_type, fetch, filter_formula=None):
+def _collection(coll_type, fetch, filter_formula=None, dates=None):
+    """dates=(from, to) as YYYYMMDD: without them Tally reads vouchers of its current date only."""
+    period = (f"<SVFROMDATE>{dates[0]}</SVFROMDATE><SVTODATE>{dates[1]}</SVTODATE>" if dates else "")
     filt = ("<FILTER>Flt</FILTER>" if filter_formula else "")
     sysf = (f'<SYSTEM TYPE="Formulae" NAME="Flt">{e(filter_formula)}</SYSTEM>' if filter_formula else "")
     xml = f"""<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST><TYPE>Collection</TYPE>
 <ID>AppColl</ID></HEADER><BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
-<SVCURRENTCOMPANY>{e(company())}</SVCURRENTCOMPANY></STATICVARIABLES><TDL><TDLMESSAGE>
+<SVCURRENTCOMPANY>{e(company())}</SVCURRENTCOMPANY>{period}</STATICVARIABLES><TDL><TDLMESSAGE>
 <COLLECTION NAME="AppColl" ISMODIFY="No"><TYPE>{coll_type}</TYPE><FETCH>{fetch}</FETCH>{filt}</COLLECTION>{sysf}
 </TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>"""
     txt = _send(xml)
@@ -236,7 +238,24 @@ def check_ledgers(names):
                          ". Create them in Tally, or pick other ledgers on the Tally mapping page.")
 
 
-def find_voucher(vch_type, party, reference, base=""):
+def _year(d):
+    """The Indian financial year (1 Apr - 31 Mar) around a YYYYMMDD date, widened a year back for late bills."""
+    try:
+        dt = datetime.strptime(d, "%Y%m%d")
+    except (TypeError, ValueError):
+        dt = datetime.now()
+    y = dt.year if dt.month >= 4 else dt.year - 1
+    return f"{y - 1}0401", f"{y + 1}0331"
+
+
+def _found(v):
+    """A real voucher in a reply has a number or a MasterID; Tally can send back an empty <VOUCHER/>,
+    which once made a bill look 'already in Tally' so it was never sent."""
+    no, mid = (v.findtext("VOUCHERNUMBER") or "").strip(), (v.findtext("MASTERID") or "").strip()
+    return {"voucher_no": no, "master_id": mid} if (no or mid) else None
+
+
+def find_voucher(vch_type, party, reference, base="", date=None):
     """Duplicate guard: is there already a voucher of this type for this party with this supplier invoice no?"""
     if any('"' in str(x) for x in (vch_type, party, reference)):
         return None  # a double quote would break Tally's formula; the app's own duplicate check still applies
@@ -246,16 +265,20 @@ def find_voucher(vch_type, party, reference, base=""):
     t = f'($VoucherTypeName = "{vch_type}" OR {cls[base]})' if base in cls else f'$VoucherTypeName = "{vch_type}"'
     f = (f'{t} AND $PartyLedgerName = "{party}" AND '
          f'($Reference = "{reference}" OR $VoucherNumber = "{reference}")')
-    root = _collection("Voucher", "VoucherNumber, Reference, Date, MasterID, PartyLedgerName", f)
+    root = _collection("Voucher", "VoucherNumber, Reference, Date, MasterID, PartyLedgerName", f, _year(date))
     for v in root.iter("VOUCHER"):
-        return {"voucher_no": v.findtext("VOUCHERNUMBER") or "", "master_id": v.findtext("MASTERID") or ""}
+        hit = _found(v)
+        if hit:
+            return hit
     return None
 
 
-def voucher_by_master_id(mid):
-    root = _collection("Voucher", "VoucherNumber, MasterID", f"$MasterID = {int(mid)}")
+def voucher_by_master_id(mid, date=None):
+    root = _collection("Voucher", "VoucherNumber, MasterID", f"$MasterID = {int(mid)}", _year(date))
     for v in root.iter("VOUCHER"):
-        return v.findtext("VOUCHERNUMBER") or ""
+        hit = _found(v)
+        if hit:
+            return hit["voucher_no"] or hit["master_id"]
     return ""
 
 
@@ -496,15 +519,19 @@ def post(kind, inv, lines=None, dn=None):
         xml, used, party = build_debit_note(inv, dn)
         vtype, ref = config.get("tally", "debit_note_voucher_type", "Debit Note"), dn["dn_number"]
     check_ledgers(used)
-    existing = find_voucher(vtype, party, ref, "Purchase" if kind == "purchase" else "Debit Note")
+    date = _d(inv["invoice_date"] if kind == "purchase" else (dict(dn).get("created_at") or "")[:10])
+    existing = find_voucher(vtype, party, ref, "Purchase" if kind == "purchase" else "Debit Note", date)
     if existing:
         raise AlreadyInTally(f"Already in Tally: {vtype} voucher {existing['voucher_no'] or existing['master_id']} "
                              f"for {party}, reference {ref}. Not posted again.", existing)
     mid, resp = import_voucher(xml)
-    vno = ""
-    if mid:
-        try:
-            vno = voucher_by_master_id(mid)
-        except TallyError:
-            pass
-    return {"voucher_no": vno or f"MasterID {mid}", "master_id": mid, "response": resp[:2000], "xml": xml}
+    # read it back: a bill only counts as posted once the voucher can be found in Tally
+    vno = voucher_by_master_id(mid, date) if mid else ""
+    if not vno:
+        found = find_voucher(vtype, party, ref, "Purchase" if kind == "purchase" else "Debit Note", date)
+        vno = found and (found["voucher_no"] or found["master_id"])
+    if not vno:
+        raise TallyError(f"Tally answered that it created the voucher, but it can't be found in '{company()}'. "
+                         f"Check which TallyPrime is open on port {config.get('tally', 'port', '9000')} "
+                         f"and that '{company()}' is loaded there, then post again.")
+    return {"voucher_no": vno, "master_id": mid, "response": resp[:2000], "xml": xml}

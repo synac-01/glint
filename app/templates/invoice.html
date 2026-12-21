@@ -100,7 +100,8 @@
 <!-- TALLY -->
 {% if inv.status in ['APPROVED','POSTED','POST_FAILED'] %}
 <div class="panel"><h2>Tally</h2>
-{% if inv.status == 'POSTED' %}<p class="ok"><b>Posted.</b> Purchase voucher <b>{{ inv.tally_voucher_no }}</b> on {{ inv.posted_at }}.</p>
+{% if inv.status == 'POSTED' and (inv.tally_status or '').startswith('Already') %}<p class="ok"><b>Already in Tally, not posted again.</b> {{ inv.tally_status }}</p>
+{% elif inv.status == 'POSTED' %}<p class="ok"><b>Posted.</b> Purchase voucher <b>{{ inv.tally_voucher_no }}</b> on {{ inv.posted_at }}.</p>
 {% elif inv.status == 'POST_FAILED' %}<p class="bad"><b>Posting failed:</b> {{ inv.tally_status }}</p>
 {% else %}<p>Approved by {{ inv.approved_by }} — not yet posted.</p>{% endif %}
 <a href="/invoice/{{ inv.id }}/tally-xml">View the Tally XML</a>

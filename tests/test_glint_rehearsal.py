@@ -151,3 +151,20 @@ def test_demo_company_freight_never_goes_to_a_sales_ledger(glint):
     tally_setup.auto_map("t")
     assert config.get("tally", "other_charges_ledger") == "LOCAL PURCHASE GST"     # into the purchase cost
     assert tally.ledger_name("igst_ledger", 28) != "IGST (URD)"
+
+
+def test_freight_never_goes_to_a_transporters_own_account(glint):
+    """Demo company, 21 Dec: 'JIVANJYOTI TRANSPORT CO.(GST)' (a supplier with a GSTIN, in a custom group) was picked
+    for freight because its name says transport. A party ledger is never a freight head."""
+    for n in ("Freight (GST Charged on Freight)-18%", "Freight XXX"):
+        mock_tally.LEDGERS.pop(n, None)
+    mock_tally.LEDGERS["JIVANJYOTI TRANSPORT CO.(GST)"] = "27AAAFJ1234K1Z5"
+    mock_tally.GROUPS["JIVANJYOTI TRANSPORT CO.(GST)"] = "TRANSPORT CHARGES A/C"   # a custom group that doesn't say creditor
+    mock_tally.HISTORY.clear()
+    config.save_values("tally", {"other_charges_ledger": "", "auto_mapped": "other_charges_ledger"})
+    tally._cache.clear()
+    tally._cache.update(t=0, ledgers=None, items=None)
+    rows = {r["key"]: r for r in tally_setup.detect_ledgers()[0]}
+    assert rows["other_charges_ledger"]["suggested"] != "JIVANJYOTI TRANSPORT CO.(GST)"
+    tally_setup.auto_map("t")
+    assert config.get("tally", "other_charges_ledger") != "JIVANJYOTI TRANSPORT CO.(GST)"

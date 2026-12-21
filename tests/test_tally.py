@@ -151,3 +151,14 @@ def test_duplicate_check_reads_the_whole_financial_year():
     assert tally._year("20261204") == ("20250401", "20270331")
     assert tally._year("20270115") == ("20250401", "20270331")
     assert tally._year("20260401") == ("20250401", "20270331")
+
+
+def test_a_voucher_tally_keeps_aside_shows_tallys_own_reason(erp):
+    """21 Dec: Tally answered CREATED 0, EXCEPTIONS 1 and the page cut the reply off mid-tag. Now the reason is shown."""
+    mock_tally.QUIRKS.add("exception")
+    iid = _approve_ready("Invoice_B_ShreeGanesh_clean.pdf")
+    workflow.approve(iid, "approver1")
+    inv = workflow.get(iid)[0]
+    assert inv["status"] == "POST_FAILED"
+    assert "kept it aside as an exception" in inv["tally_status"] and "Godown not specified" in inv["tally_status"]
+    assert "Created" not in inv["tally_status"] and "<" not in inv["tally_status"]

@@ -493,6 +493,20 @@ def build_debit_note(inv, dn):
     return _envelope(v), [party] + used, party
 
 
+_COUNTS = {"CREATED", "ALTERED", "DELETED", "LASTVCHID", "LASTMID", "COMBINED", "IGNORED", "ERRORS", "CANCELLED",
+           "EXCEPTIONS", "VERSION", "STATUS"}
+
+
+def _reply_detail(root):
+    """Everything in Tally's import reply except the zero counters: that is where its reason sits."""
+    out = []
+    for el in root.iter():
+        t = (el.text or "").strip()
+        if t and el.tag.upper() not in _COUNTS:
+            out.append(f"{el.tag.title()}: {t}")
+    return "; ".join(dict.fromkeys(out))[:1500]
+
+
 def import_voucher(xml):
     txt = _send(xml)
     try:
@@ -501,12 +515,17 @@ def import_voucher(xml):
         raise TallyError(f"Unexpected reply from Tally: {txt[:400]}")
     created = int(root.findtext(".//CREATED") or 0)
     errors = int(root.findtext(".//ERRORS") or 0)
+    exceptions = int(root.findtext(".//EXCEPTIONS") or 0)
     line_err = " | ".join(x.text or "" for x in root.iter("LINEERROR"))
     if created < 1 or errors:
         if "svcurrentcompany" in (line_err or txt).lower():
             raise TallyError(f"The company '{company()}' is not open in TallyPrime. Open it in Tally (or fix the "
                              f"company name under Settings) and post again.")
-        raise TallyError(f"Tally rejected the voucher: {line_err or txt[:400]}")
+        why = line_err or _reply_detail(root)
+        if exceptions and not errors:
+            raise TallyError(f"Tally did not enter the voucher and kept it aside as an exception. Tally's reason: "
+                             f"{why or 'none given'}. Fix that in Tally (or in Tally mapping) and post again.")
+        raise TallyError(f"Tally rejected the voucher: {why or txt[:400]}")
     return root.findtext(".//LASTVCHID") or "", txt
 
 

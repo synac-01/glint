@@ -330,7 +330,7 @@ def _post(iid, username):
             db.audit(username, iid, "Found already in Tally", str(e))
         except Exception as e:
             db.execute("UPDATE invoices SET status='POST_FAILED', tally_status=?, updated_at=? WHERE id=?",
-                       (str(e)[:1000], db.now(), iid))
+                       (str(e)[:2000], db.now(), iid))
             db.audit(username, iid, "Tally posting failed", str(e))
             return False
     inv, _ = get(iid)

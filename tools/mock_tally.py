@@ -145,6 +145,11 @@ class H(BaseHTTPRequestHandler):
         mid = len(VOUCHERS) + 1001
         vtype = v.findtext("VOUCHERTYPENAME")
         no = v.findtext("VOUCHERNUMBER") or f"{'PUR' if vtype == 'Purchase' else 'DN'}/{sum(1 for x in VOUCHERS if x['type'] == vtype) + 1}"
+        if "exception" in QUIRKS:      # TallyPrime keeps a voucher aside, as on Glint's server on 21 Dec
+            return reply(self, "<ENVELOPE><HEADER><VERSION>1</VERSION><STATUS>1</STATUS></HEADER><BODY><DATA><IMPORTRESULT>"
+                               "<CREATED>0</CREATED><ALTERED>0</ALTERED><ERRORS>0</ERRORS><EXCEPTIONS>1</EXCEPTIONS>"
+                               "<VCHNUMBER>26-27/1463</VCHNUMBER><DESC>Godown not specified for SHRINK- 285 x 440MM</DESC>"
+                               "</IMPORTRESULT></DATA></BODY></ENVELOPE>")
         if "lose" in QUIRKS:
             return reply(self, f"<RESPONSE><CREATED>1</CREATED><ERRORS>0</ERRORS><LASTVCHID>{mid}</LASTVCHID></RESPONSE>")
         VOUCHERS.append({"mid": mid, "no": no, "type": vtype, "party": v.findtext("PARTYLEDGERNAME"), "ref": v.findtext("REFERENCE"),
